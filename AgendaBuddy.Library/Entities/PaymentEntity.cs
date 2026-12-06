@@ -28,12 +28,12 @@ public class PaymentEntity
     [Required]
     [EmailAddress]
     [BsonElement("provider_email")]
-    public string ProviderEmail { get; set; } = null!;
+    public string ProviderEmail { get; set => field = Emails.Normalize(value); } = null!;
 
     [Required]
     [EmailAddress]
     [BsonElement("customer_email")]
-    public string CustomerEmail { get; set; } = null!;
+    public string CustomerEmail { get; set => field = Emails.Normalize(value); } = null!;
 
     [BsonElement("amount")]
     public decimal Amount { get; set; }

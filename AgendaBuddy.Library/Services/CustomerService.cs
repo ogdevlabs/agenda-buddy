@@ -28,7 +28,7 @@ public class CustomerService(IRepository<CustomerEntity> customerRepository) : I
         };
 
         if (counterpartEmails.Count > 0)
-            related.Add(new BsonDocument("email", new BsonDocument("$in", new BsonArray(counterpartEmails))));
+            related.Add(new BsonDocument("email", new BsonDocument("$in", new BsonArray(Emails.NormalizeAll(counterpartEmails)))));
 
         return await customerRepository.GetPagedAsync(new BsonDocument("$or", related), skip, take);
     }
@@ -58,14 +58,14 @@ public class CustomerService(IRepository<CustomerEntity> customerRepository) : I
     public async Task<CustomerEntity?> SubscribeToProviderAsync(string customerEmail, string providerEmail)
     {
         var filter = SupportTools<CustomerEntity>.FilterByEmail(customerEmail);
-        var update = new BsonDocument("$addToSet", new BsonDocument("subscribed_provider_collection", providerEmail));
+        var update = new BsonDocument("$addToSet", new BsonDocument("subscribed_provider_collection", Emails.Normalize(providerEmail)));
         return await customerRepository.FindOneAndUpdateAsync(filter, update);
     }
 
     public async Task<CustomerEntity?> UnsubscribeFromProviderAsync(string customerEmail, string providerEmail)
     {
         var filter = SupportTools<CustomerEntity>.FilterByEmail(customerEmail);
-        var update = new BsonDocument("$pull", new BsonDocument("subscribed_provider_collection", providerEmail));
+        var update = new BsonDocument("$pull", new BsonDocument("subscribed_provider_collection", Emails.Normalize(providerEmail)));
         return await customerRepository.FindOneAndUpdateAsync(filter, update);
     }
 

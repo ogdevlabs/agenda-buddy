@@ -32,7 +32,7 @@ public class ServicesModule : ICarterModule
                 IDistributedCache cache,
                 CancellationToken cancellationToken) =>
             {
-                var key = $"services-{email}";
+                var key = $"services-{Emails.Normalize(email)}";
 
                 // Dispatched through mediator.Send with the request's CancellationToken. A missing provider is
                 // a successful empty read (see the handler's own remarks), so this Fail-to-null mapping and the
@@ -83,7 +83,7 @@ public class ServicesModule : ICarterModule
                     // agenda-buddy-xrw: cache-aside reads were never invalidated on write, so the GET
                     // route's 5-minute TTL kept serving the pre-write list. This is the one instance of
                     // that gap actually fixed so far -- the other cached services still have it.
-                    await cache.RemoveAsync($"services-{email}", cancellationToken);
+                    await cache.RemoveAsync($"services-{Emails.Normalize(email)}", cancellationToken);
                     return TypedResults.Ok(DataResponse<ProviderEntity>.Ok(result.Value));
                 }
 
@@ -119,7 +119,7 @@ public class ServicesModule : ICarterModule
 
                 if (result.IsSuccess)
                 {
-                    await cache.RemoveAsync($"services-{email}", cancellationToken);
+                    await cache.RemoveAsync($"services-{Emails.Normalize(email)}", cancellationToken);
                     return TypedResults.Ok(DataResponse<ProviderEntity>.Ok(result.Value));
                 }
 
@@ -151,7 +151,7 @@ public class ServicesModule : ICarterModule
 
                 if (result.IsSuccess)
                 {
-                    await cache.RemoveAsync($"services-{email}", cancellationToken);
+                    await cache.RemoveAsync($"services-{Emails.Normalize(email)}", cancellationToken);
                     return TypedResults.Ok(DataResponse<ProviderEntity>.Ok(result.Value));
                 }
 

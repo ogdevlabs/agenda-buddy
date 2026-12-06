@@ -11,7 +11,7 @@ public class ProviderShowcaseEntity
 
     [BsonElement("provider_id")] public ObjectId ProviderId { get; set; }
 
-    [BsonElement("provider_email")] public string ProviderEmail { get; set; } = string.Empty;
+    [BsonElement("provider_email")] public string ProviderEmail { get; set => field = Emails.Normalize(value); } = string.Empty;
 
     [BsonElement("public_code")]
     [BsonIgnoreIfNull]
@@ -87,7 +87,7 @@ public class ShowcaseVisitEntity
 
     [BsonElement("provider_id")] public ObjectId ProviderId { get; set; }
 
-    [BsonElement("customer_email")] public string CustomerEmail { get; set; } = string.Empty;
+    [BsonElement("customer_email")] public string CustomerEmail { get; set => field = Emails.Normalize(value); } = string.Empty;
 
     [BsonElement("first_source")] public string FirstSource { get; set; } = ShowcaseSources.Directory;
 
@@ -124,7 +124,7 @@ public class ShowcaseReportEntity
 
     [BsonElement("provider_id")] public ObjectId ProviderId { get; set; }
 
-    [BsonElement("reporter_email")] public string ReporterEmail { get; set; } = string.Empty;
+    [BsonElement("reporter_email")] public string ReporterEmail { get; set => field = Emails.Normalize(value); } = string.Empty;
 
     [BsonElement("reason")] public string Reason { get; set; } = string.Empty;
 
@@ -142,7 +142,7 @@ public class ShowcaseBlockEntity
 {
     [BsonElement("_id")] public ObjectId Id { get; set; }
 
-    [BsonElement("customer_email")] public string CustomerEmail { get; set; } = string.Empty;
+    [BsonElement("customer_email")] public string CustomerEmail { get; set => field = Emails.Normalize(value); } = string.Empty;
 
     [BsonElement("provider_id")] public ObjectId ProviderId { get; set; }
 

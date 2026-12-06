@@ -5,6 +5,7 @@ using AgendaBuddy.Library.Showcase;
 using AgendaBuddy.Library.Repositories;
 using AgendaBuddy.Library.Services;
 using MongoDB.Bson;
+using System.Text.RegularExpressions;
 using Moq;
 using Xunit;
 
@@ -74,13 +75,13 @@ public class AccountErasureServiceTest
     [Fact]
     public async Task ErasingACustomerDeletesTheProfile()
     {
-        _customers.Setup(r => r.FindOneAndDeleteAsync(It.IsAny<BsonDocument>()))
-                  .ReturnsAsync(new CustomerEntity { Email = CustomerEmail });
+        _customers.Setup(r => r.DeleteManyAsync(It.IsAny<BsonDocument>()))
+                  .ReturnsAsync(1);
 
         var summary = await Service().EraseCustomerAsync(CustomerEmail);
 
         Assert.True(summary.ProfileFound);
-        _customers.Verify(r => r.FindOneAndDeleteAsync(
+        _customers.Verify(r => r.DeleteManyAsync(
             It.Is<BsonDocument>(f => Filters(f, "email", CustomerEmail))), Times.Once);
     }
 
@@ -92,8 +93,8 @@ public class AccountErasureServiceTest
     [Fact]
     public async Task ErasingAnAccountWithNoProfileStillSucceedsAndStillScrubs()
     {
-        _customers.Setup(r => r.FindOneAndDeleteAsync(It.IsAny<BsonDocument>()))
-                  .ReturnsAsync((CustomerEntity?)null);
+        _customers.Setup(r => r.DeleteManyAsync(It.IsAny<BsonDocument>()))
+                  .ReturnsAsync(0);
 
         var summary = await Service().EraseCustomerAsync(CustomerEmail);
 
@@ -168,7 +169,7 @@ public class AccountErasureServiceTest
         foreach (var identifier in new[] { "appt-1", "appt-2", "appt-3" })
         {
             _providers.Verify(r => r.UpdateManyAsync(
-                It.Is<BsonDocument>(f => Filters(f, "appointments.identifier", identifier)),
+                It.Is<BsonDocument>(f => f.GetValue("appointments.identifier", BsonNull.Value) == identifier),
                 It.Is<BsonDocument>(u => IsTombstoneSet(u, "appointments.$.email_customer"))), Times.Once);
         }
     }
@@ -248,8 +249,8 @@ public class AccountErasureServiceTest
         _appointments.Setup(r => r.UpdateManyAsync(It.IsAny<BsonDocument>(), It.IsAny<BsonDocument>()))
                      .ReturnsAsync(0)
                      .Callback(() => order.Add("scrub"));
-        _customers.Setup(r => r.FindOneAndDeleteAsync(It.IsAny<BsonDocument>()))
-                  .ReturnsAsync((CustomerEntity?)null)
+        _customers.Setup(r => r.DeleteManyAsync(It.IsAny<BsonDocument>()))
+                  .ReturnsAsync(0)
                   .Callback(() => order.Add("profile"));
 
         await Service().EraseCustomerAsync(CustomerEmail);
@@ -307,7 +308,7 @@ public class AccountErasureServiceTest
     {
         var summary = await Service().EraseProviderAsync(ProviderEmail);
 
-        _providers.Verify(r => r.FindOneAndDeleteAsync(
+        _providers.Verify(r => r.DeleteManyAsync(
             It.Is<BsonDocument>(f => Filters(f, "email", ProviderEmail))), Times.Once);
         Assert.Equal(0, summary.EmbeddedAppointmentsAnonymised);
     }
@@ -333,8 +334,15 @@ public class AccountErasureServiceTest
     /// throws <see cref="KeyNotFoundException"/> the moment one of those invocations used a different filter —
     /// which turns "this call did not match" into a test error.
     /// </remarks>
+    /// <summary>
+    /// Whether <paramref name="filter"/> matches <paramref name="field"/> against <paramref name="value"/> in any
+    /// casing: an anchored, escaped, case-insensitive regex.
+    /// </summary>
     private static bool Filters(BsonDocument filter, string field, string value) =>
-        filter.Contains(field) && filter[field].IsString && filter[field].AsString == value;
+        filter.Contains(field)
+        && filter[field].IsBsonRegularExpression
+        && filter[field].AsBsonRegularExpression.Pattern == $"^{Regex.Escape(value)}$"
+        && filter[field].AsBsonRegularExpression.Options.Contains('i');
 
     /// <summary>Whether <paramref name="update"/> is a <c>$set</c> writing a tombstone into <paramref name="field"/>.</summary>
     private static bool IsTombstoneSet(BsonDocument update, string field) =>
@@ -374,8 +382,8 @@ public class AccountErasureServiceTest
     public async Task ErasingAProviderDeletesEveryShowcaseRowAndItsStoredImages()
     {
         var providerId = ObjectId.GenerateNewId();
-        _providers.Setup(r => r.FindOneAsync(It.IsAny<BsonDocument>()))
-                  .ReturnsAsync(new ProviderEntity { Id = providerId, Email = ProviderEmail });
+        _providers.Setup(r => r.FindAllAsync(It.IsAny<BsonDocument>()))
+                  .ReturnsAsync([new ProviderEntity { Id = providerId, Email = ProviderEmail }]);
 
         await Service().EraseProviderAsync(ProviderEmail);
 
@@ -392,15 +400,15 @@ public class AccountErasureServiceTest
     [Fact]
     public async Task ErasingAProviderSucceedsWhenMediaStorageIsDown()
     {
-        _providers.Setup(r => r.FindOneAsync(It.IsAny<BsonDocument>()))
-                  .ReturnsAsync(new ProviderEntity { Id = ObjectId.GenerateNewId(), Email = ProviderEmail });
+        _providers.Setup(r => r.FindAllAsync(It.IsAny<BsonDocument>()))
+                  .ReturnsAsync([new ProviderEntity { Id = ObjectId.GenerateNewId(), Email = ProviderEmail }]);
         _blobStore.Setup(b => b.DeletePrefixAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
                   .ThrowsAsync(new MediaStorageUnavailableException("down", new Exception()));
 
         var summary = await Service().EraseProviderAsync(ProviderEmail);
 
         Assert.NotNull(summary);
-        _providers.Verify(r => r.FindOneAndDeleteAsync(It.IsAny<BsonDocument>()), Times.Once);
+        _providers.Verify(r => r.DeleteManyAsync(It.IsAny<BsonDocument>()), Times.Once);
     }
 
     [Fact]
@@ -411,5 +419,59 @@ public class AccountErasureServiceTest
         _visits.Verify(r => r.DeleteManyAsync(It.Is<BsonDocument>(f => Filters(f, "customer_email", CustomerEmail))), Times.Once);
         _blocks.Verify(r => r.DeleteManyAsync(It.Is<BsonDocument>(f => Filters(f, "customer_email", CustomerEmail))), Times.Once);
         _reports.Verify(r => r.DeleteManyAsync(It.Is<BsonDocument>(f => Filters(f, "reporter_email", CustomerEmail))), Times.Once);
+    }
+
+    // ── legacy casing ──────────────────────────────────────────────────────────────────────────────
+
+    /// <summary>
+    /// Rows written before addresses were normalised can hold any casing of the address, so every erasure match is
+    /// a case-insensitive whole-value match — and a profile stored twice under two casings is deleted twice.
+    /// </summary>
+    [Fact]
+    public async Task EveryMatchIsCaseInsensitiveSoLegacyMixedCaseRowsAreErased()
+    {
+        _customers.Setup(r => r.DeleteManyAsync(It.IsAny<BsonDocument>())).ReturnsAsync(2);
+
+        var summary = await Service().EraseCustomerAsync("Ada@Example.COM");
+
+        Assert.True(summary.ProfileFound);
+        _customers.Verify(r => r.DeleteManyAsync(
+            It.Is<BsonDocument>(f => Filters(f, "email", CustomerEmail))), Times.Once);
+        _appointments.Verify(r => r.UpdateManyAsync(
+            It.Is<BsonDocument>(f => Filters(f, "email_customer", CustomerEmail)), It.IsAny<BsonDocument>()), Times.Once);
+    }
+
+    /// <summary>
+    /// ⚠️ The address is escaped before it becomes a pattern. Unescaped, <c>a.b@x.com</c> would also erase
+    /// <c>aXb@x.com</c>, and an address made of regex syntax could match somebody else's rows entirely.
+    /// </summary>
+    [Fact]
+    public async Task TheAddressIsEscapedSoItCannotBeReadAsAPattern()
+    {
+        const string withMetacharacters = "a.b+c@example.com";
+
+        await Service().EraseCustomerAsync(withMetacharacters);
+
+        _customers.Verify(r => r.DeleteManyAsync(It.Is<BsonDocument>(f =>
+            f["email"].AsBsonRegularExpression.Pattern == @"^a\.b\+c@example\.com$")), Times.Once);
+    }
+
+    [Fact]
+    public async Task EveryCasingOfAProvidersProfileHasItsShowcaseErased()
+    {
+        var first = ObjectId.GenerateNewId();
+        var second = ObjectId.GenerateNewId();
+        _providers.Setup(r => r.FindAllAsync(It.IsAny<BsonDocument>()))
+                  .ReturnsAsync(
+                  [
+                      new ProviderEntity { Id = first, Email = ProviderEmail },
+                      new ProviderEntity { Id = second, Email = ProviderEmail }
+                  ]);
+
+        await Service().EraseProviderAsync("Coach@Example.com");
+
+        _showcases.Verify(r => r.DeleteManyAsync(It.Is<BsonDocument>(f => f["provider_id"] == first)), Times.Once);
+        _showcases.Verify(r => r.DeleteManyAsync(It.Is<BsonDocument>(f => f["provider_id"] == second)), Times.Once);
+        _blobStore.Verify(b => b.DeletePrefixAsync(MediaKeys.Prefix(second), It.IsAny<CancellationToken>()), Times.Once);
     }
 }

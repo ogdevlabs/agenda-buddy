@@ -61,8 +61,8 @@ public class MessageService(IRepository<MessageEntity> repository) : IMessageSer
     {
         var filter = new BsonDocument("$or", new BsonArray
         {
-            new BsonDocument("recipient_email", participantEmail),
-            new BsonDocument("sender_email", participantEmail)
+            new BsonDocument("recipient_email", Emails.Normalize(participantEmail)),
+            new BsonDocument("sender_email", Emails.Normalize(participantEmail))
         });
         return await NewestAsOldestFirstAsync(filter, ClampLimit(limit, MaxReadLimit));
     }
@@ -106,7 +106,7 @@ public class MessageService(IRepository<MessageEntity> repository) : IMessageSer
             new BsonDocument
             {
                 { "thread_id", ThreadIdFor(callerEmail, counterpartEmail) },
-                { "recipient_email", callerEmail },
+                { "recipient_email", Emails.Normalize(callerEmail) },
                 { "is_read", false }
             },
             new BsonDocument("$set", new BsonDocument("is_read", true)));
@@ -121,8 +121,8 @@ public class MessageService(IRepository<MessageEntity> repository) : IMessageSer
     /// </remarks>
     private static string ThreadIdFor(string oneEmail, string otherEmail)
     {
-        var participants = new[] { oneEmail, otherEmail }
-            .OrderBy(e => e, StringComparer.OrdinalIgnoreCase)
+        var participants = new[] { Emails.Normalize(oneEmail), Emails.Normalize(otherEmail) }
+            .OrderBy(e => e, StringComparer.Ordinal)
             .ToArray();
         return $"{participants[0]}::{participants[1]}";
     }

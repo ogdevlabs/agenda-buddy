@@ -25,11 +25,11 @@ public class AppointmentEntity
 
     [BsonElement("email_provider")]
     [EmailAddress]
-    public required string EmailProvider { get; set; } = string.Empty;
+    public required string EmailProvider { get; set => field = Emails.Normalize(value); } = string.Empty;
 
     [BsonElement("email_customer")]
     [EmailAddress]
-    public required string EmailCustomer { get; set; } = string.Empty;
+    public required string EmailCustomer { get; set => field = Emails.Normalize(value); } = string.Empty;
 
     [BsonElement("start")]
     [BsonDateTimeOptions(Kind = DateTimeKind.Utc)]
@@ -116,7 +116,7 @@ public class AppointmentEntity
     /// </remarks>
     [BsonElement("proposed_by")]
     [BsonIgnoreIfNull]
-    public string? ProposedBy { get; set; }
+    public string? ProposedBy { get; set => field = Emails.Normalize(value); }
 
     /// <summary>
     /// Where this appointment was before the most recent completed reschedule, UTC.

@@ -31,7 +31,7 @@ public class CalendarFeedEntity
 
     [BsonElement("owner_email")]
     [EmailAddress]
-    public required string OwnerEmail { get; set; } = string.Empty;
+    public required string OwnerEmail { get; set => field = Emails.Normalize(value); } = string.Empty;
 
     [BsonElement("token_hash")]
     public required string TokenHash { get; set; } = string.Empty;

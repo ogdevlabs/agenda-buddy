@@ -103,7 +103,7 @@ public class BookingService(IRepository<AppointmentEntity> appointmentRepository
     {
         var filter = new BsonDocument
         {
-            { "email_provider", emailProvider },
+            { "email_provider", Emails.Normalize(emailProvider) },
             { "start", new BsonDocument("$lt", end) },
             { "end", new BsonDocument("$gt", start) },
 

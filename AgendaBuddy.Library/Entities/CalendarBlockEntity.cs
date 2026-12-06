@@ -58,7 +58,7 @@ public class CalendarBlockEntity
     /// <summary>Whose calendar this blocks. Blocks belong to providers only; a customer has no calendar to block.</summary>
     [BsonElement("email_provider")]
     [EmailAddress]
-    public required string EmailProvider { get; set; } = string.Empty;
+    public required string EmailProvider { get; set => field = Emails.Normalize(value); } = string.Empty;
 
     [BsonElement("start")]
     [BsonDateTimeOptions(Kind = DateTimeKind.Utc)]

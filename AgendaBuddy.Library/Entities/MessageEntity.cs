@@ -20,12 +20,12 @@ public class MessageEntity
     [Required]
     [EmailAddress]
     [BsonElement("sender_email")]
-    public string SenderEmail { get; set; } = null!;
+    public string SenderEmail { get; set => field = Emails.Normalize(value); } = null!;
 
     [Required]
     [EmailAddress]
     [BsonElement("recipient_email")]
-    public string RecipientEmail { get; set; } = null!;
+    public string RecipientEmail { get; set => field = Emails.Normalize(value); } = null!;
 
     [Required]
     [BsonElement("body")]

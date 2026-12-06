@@ -312,7 +312,7 @@ public sealed class ShowcaseService(
     public async Task<DateTime?> RecordVisitAsync(ObjectId providerId, string customerEmail, string source)
     {
         var now = UtcNow;
-        var key = new BsonDocument { { "provider_id", providerId }, { "customer_email", customerEmail } };
+        var key = new BsonDocument { { "provider_id", providerId }, { "customer_email", Emails.Normalize(customerEmail) } };
         var existing = await visits.FindOneAsync(key);
 
         if (existing is null)
@@ -368,11 +368,11 @@ public sealed class ShowcaseService(
     }
 
     public async Task<bool> IsBlockedAsync(string customerEmail, ObjectId providerId) =>
-        await blocks.FindOneAsync(new BsonDocument { { "customer_email", customerEmail }, { "provider_id", providerId } })
+        await blocks.FindOneAsync(new BsonDocument { { "customer_email", Emails.Normalize(customerEmail) }, { "provider_id", providerId } })
             is not null;
 
     public async Task<IReadOnlyList<ObjectId>> GetBlockedProviderIdsAsync(string customerEmail) =>
-        (await blocks.FindAllAsync(new BsonDocument("customer_email", customerEmail)))
+        (await blocks.FindAllAsync(new BsonDocument("customer_email", Emails.Normalize(customerEmail))))
         .Select(b => b.ProviderId)
         .ToList();
 
@@ -398,7 +398,7 @@ public sealed class ShowcaseService(
     }
 
     public Task UnblockAsync(string customerEmail, ObjectId providerId) =>
-        blocks.DeleteManyAsync(new BsonDocument { { "customer_email", customerEmail }, { "provider_id", providerId } });
+        blocks.DeleteManyAsync(new BsonDocument { { "customer_email", Emails.Normalize(customerEmail) }, { "provider_id", providerId } });
 
     public async Task<IReadOnlyList<HiddenProvider>> GetHiddenProvidersAsync(string customerEmail)
     {
@@ -419,7 +419,7 @@ public sealed class ShowcaseService(
         var now = UtcNow;
         var recent = await reports.FindOneAsync(new BsonDocument
         {
-            { "reporter_email", reporterEmail },
+            { "reporter_email", Emails.Normalize(reporterEmail) },
             { "provider_id", providerId },
             { "created_at", new BsonDocument("$gt", now - ShowcaseRules.ReportDebounce) }
         });
@@ -459,7 +459,7 @@ public sealed class ShowcaseService(
         }
         else
         {
-            foreach (var appointment in await appointments.FindAllAsync(new BsonDocument("email_customer", callerEmail)))
+            foreach (var appointment in await appointments.FindAllAsync(new BsonDocument("email_customer", Emails.Normalize(callerEmail))))
                 counterparties.Add(appointment.EmailProvider);
 
             var customer = await customers.FindOneAsync(SupportTools<CustomerEntity>.FilterByEmail(callerEmail));
@@ -472,7 +472,7 @@ public sealed class ShowcaseService(
             return [];
 
         var blocked = callerIsProvider ? [] : (await GetBlockedProviderIdsAsync(callerEmail)).ToHashSet();
-        var matched = (await providers.FindAllAsync(new BsonDocument("email", new BsonDocument("$in", new BsonArray(allowed)))))
+        var matched = (await providers.FindAllAsync(new BsonDocument("email", new BsonDocument("$in", new BsonArray(Emails.NormalizeAll(allowed))))))
             .Where(p => p.IsActive && !blocked.Contains(p.Id))
             .ToList();
         if (matched.Count == 0)

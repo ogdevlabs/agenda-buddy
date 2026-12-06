@@ -58,7 +58,7 @@ public class CalendarFeedService(
         if (distinct.Count == 0)
             return names;
 
-        var filter = new BsonDocument("email", new BsonDocument("$in", new BsonArray(distinct)));
+        var filter = new BsonDocument("email", new BsonDocument("$in", new BsonArray(Emails.NormalizeAll(distinct))));
         foreach (var customer in await customerRepository.FindAllAsync(filter))
             if (customer.Email is not null)
                 names.TryAdd(customer.Email, DisplayName(customer.FirstName, customer.LastName));
@@ -71,5 +71,5 @@ public class CalendarFeedService(
     private static string DisplayName(string? first, string? last) =>
         string.Join(' ', new[] { first, last }.Where(part => !string.IsNullOrWhiteSpace(part)).Select(part => part!.Trim()));
 
-    private static BsonDocument OwnerFilter(string ownerEmail) => new("owner_email", ownerEmail);
+    private static BsonDocument OwnerFilter(string ownerEmail) => new("owner_email", Emails.Normalize(ownerEmail));
 }

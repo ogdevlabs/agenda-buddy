@@ -17,7 +17,7 @@ public class NoteEntity
     [Required]
     [EmailAddress]
     [BsonElement("provider_email")]
-    public string ProviderEmail { get; set; } = null!;
+    public string ProviderEmail { get; set => field = Emails.Normalize(value); } = null!;
 
     [Required]
     [BsonElement("appointment_identifier")]

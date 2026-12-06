@@ -66,7 +66,7 @@ public class CustomerModule : ICarterModule
                 {
                     // agenda-buddy-xrw: same gap as Provider's PUT -- the 5-minute cache-aside TTL on
                     // GET /{email} was never invalidated on write.
-                    await cache.RemoveAsync($"customers-{email}", cancellationToken);
+                    await cache.RemoveAsync($"customers-{Emails.Normalize(email)}", cancellationToken);
                     return TypedResults.Accepted("api/v1/customers", DataResponse<CustomerEntity>.Ok(result.Value));
                 }
 
@@ -115,7 +115,7 @@ public class CustomerModule : ICarterModule
         {
             // The cache holds the stored entity, never a response shape: which shape a caller gets is decided
             // below, per request, so one principal's view cannot be served to another from the cache.
-            var key = $"customers-{email}";
+            var key = $"customers-{Emails.Normalize(email)}";
 
             var customer = await cache.GetOrCreateAsync(key, async token =>
             {
@@ -236,7 +236,7 @@ public class CustomerModule : ICarterModule
 
                 if (result.IsSuccess)
                 {
-                    await cache.RemoveAsync($"customers-{email}", cancellationToken);
+                    await cache.RemoveAsync($"customers-{Emails.Normalize(email)}", cancellationToken);
                     return TypedResults.Ok(DataResponse<CustomerEntity>.Ok(result.Value));
                 }
 
@@ -273,7 +273,7 @@ public class CustomerModule : ICarterModule
                 if (!result.IsSuccess)
                     return TypedResults.NotFound();
 
-                await cache.RemoveAsync($"customers-{email}", cancellationToken);
+                await cache.RemoveAsync($"customers-{Emails.Normalize(email)}", cancellationToken);
                 return TypedResults.Ok(DataResponse<CustomerEntity>.Ok(result.Value));
             })
             .WithName("SetCustomerConsent")
@@ -306,7 +306,7 @@ public class CustomerModule : ICarterModule
 
                 // The cached read outlives the document by up to five minutes otherwise, so a client that
                 // re-read its own profile straight after deleting it would be served the deleted copy.
-                await cache.RemoveAsync($"customers-{email}", cancellationToken);
+                await cache.RemoveAsync($"customers-{Emails.Normalize(email)}", cancellationToken);
                 return TypedResults.NoContent();
             })
             .WithName("DeleteCustomerAccount")

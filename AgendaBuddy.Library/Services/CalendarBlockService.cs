@@ -27,7 +27,7 @@ public class CalendarBlockService(
         // whole-day mechanism to support.
         var filter = new BsonDocument
         {
-            { "email_provider", emailProvider },
+            { "email_provider", Emails.Normalize(emailProvider) },
             { "end", new BsonDocument("$gt", DateTime.SpecifyKind(fromUtc.ToUniversalTime(), DateTimeKind.Utc)) }
         };
 
@@ -43,7 +43,7 @@ public class CalendarBlockService(
         var filter = new BsonDocument
         {
             { "identifier", identifier },
-            { "email_provider", emailProvider }
+            { "email_provider", Emails.Normalize(emailProvider) }
         };
 
         var removed = await blockRepository.FindOneAndDeleteAsync(filter);
@@ -63,7 +63,7 @@ public class CalendarBlockService(
         // untouched. Cancelled and Completed are excluded — neither is something a block can strand.
         var filter = new BsonDocument
         {
-            { "email_provider", emailProvider },
+            { "email_provider", Emails.Normalize(emailProvider) },
             { "day_off", false },
             { "start", new BsonDocument("$lt", endUtc) },
             { "end", new BsonDocument("$gt", startUtc) },

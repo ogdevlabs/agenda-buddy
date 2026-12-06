@@ -23,7 +23,7 @@ public class NotificationEntity
 
     [Required]
     [BsonElement("recipient_email")]
-    public string RecipientEmail { get; set; } = null!;
+    public string RecipientEmail { get; set => field = Emails.Normalize(value); } = null!;
 
     [Required]
     [BsonElement("subject")]

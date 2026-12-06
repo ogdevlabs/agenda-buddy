@@ -34,7 +34,7 @@ public class ProviderEntity
     [Required]
     [EmailAddress]
     [BsonElement("email")]
-    public string Email { get; set; }
+    public string Email { get; set => field = Emails.Normalize(value); }
 
     /// <summary>
     /// Contact number shown to customers who have booked. Optional, for the same reason as
@@ -50,7 +50,7 @@ public class ProviderEntity
 
     [BsonElement("appointments")] public List<AppointmentEntity> AppointmentEntities { get; set; } = [];
 
-    [BsonElement("subscribed_customer_collection")] public List<string> SubscribedCustomerCollection { get; set; } = [];
+    [BsonElement("subscribed_customer_collection")] public List<string> SubscribedCustomerCollection { get; set => field = Emails.NormalizeAll(value) ?? []; } = [];
 
     [BsonElement("is_active")] public bool IsActive { get; set; } = true;
 

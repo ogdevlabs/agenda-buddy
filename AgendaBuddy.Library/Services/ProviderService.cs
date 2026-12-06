@@ -97,7 +97,7 @@ public class ProviderService(IRepository<ProviderEntity> providerRepository) : I
         // selects only the providers holding at least one appointment with this customer -- but those
         // providers' OTHER customers' appointments come back in the same documents, hence the second
         // filter below. Dropping it would leak every co-customer of every provider this customer books.
-        var filter = new BsonDocument("appointments.email_customer", customerEmail);
+        var filter = new BsonDocument("appointments.email_customer", Emails.Normalize(customerEmail));
         var providers = await providerRepository.FindAllAsync(filter);
 
         return providers
@@ -128,7 +128,7 @@ public class ProviderService(IRepository<ProviderEntity> providerRepository) : I
     public async Task<ProviderEntity?> AppendAppointmentAsync(string providerEmail, AppointmentEntity appointment)
     {
         return await providerRepository.FindOneAndUpdateAsync(
-            new BsonDocument("email", providerEmail),
+            SupportTools<ProviderEntity>.FilterByEmail(providerEmail),
             new BsonDocument("$push", new BsonDocument("appointments", appointment.ToBsonDocument())));
     }
 
@@ -145,21 +145,21 @@ public class ProviderService(IRepository<ProviderEntity> providerRepository) : I
     public async Task<ProviderEntity?> SetActiveAsync(string providerEmail, bool isActive)
     {
         return await providerRepository.FindOneAndUpdateAsync(
-            new BsonDocument("email", providerEmail),
+            SupportTools<ProviderEntity>.FilterByEmail(providerEmail),
             new BsonDocument("$set", new BsonDocument("is_active", isActive)));
     }
 
     public async Task<ProviderEntity?> SetConnectedAccountAsync(string providerEmail, string accountId)
     {
         return await providerRepository.FindOneAndUpdateAsync(
-            new BsonDocument("email", providerEmail),
+            SupportTools<ProviderEntity>.FilterByEmail(providerEmail),
             new BsonDocument("$set", new BsonDocument("stripe_connected_account_id", accountId)));
     }
 
     public async Task<ProviderEntity?> SetPayoutStateAsync(string providerEmail, ProviderPayoutState state)
     {
         return await providerRepository.FindOneAndUpdateAsync(
-            new BsonDocument("email", providerEmail),
+            SupportTools<ProviderEntity>.FilterByEmail(providerEmail),
             new BsonDocument("$set", new BsonDocument
             {
                 { "stripe_charges_enabled", state.ChargesEnabled },
@@ -184,21 +184,21 @@ public class ProviderService(IRepository<ProviderEntity> providerRepository) : I
     public async Task<ProviderEntity?> SubscribeCustomerAsync(string providerEmail, string customerEmail)
     {
         return await providerRepository.FindOneAndUpdateAsync(
-            new BsonDocument("email", providerEmail),
-            new BsonDocument("$addToSet", new BsonDocument("subscribed_customer_collection", customerEmail)));
+            SupportTools<ProviderEntity>.FilterByEmail(providerEmail),
+            new BsonDocument("$addToSet", new BsonDocument("subscribed_customer_collection", Emails.Normalize(customerEmail))));
     }
 
     public async Task<ProviderEntity?> UnsubscribeCustomerAsync(string providerEmail, string customerEmail)
     {
         return await providerRepository.FindOneAndUpdateAsync(
-            new BsonDocument("email", providerEmail),
-            new BsonDocument("$pull", new BsonDocument("subscribed_customer_collection", customerEmail)));
+            SupportTools<ProviderEntity>.FilterByEmail(providerEmail),
+            new BsonDocument("$pull", new BsonDocument("subscribed_customer_collection", Emails.Normalize(customerEmail))));
     }
 
     public async Task<ProviderEntity?> AddProfessionsAsync(string providerEmail, List<string> professionNames)
     {
         return await providerRepository.FindOneAndUpdateAsync(
-            new BsonDocument("email", providerEmail),
+            SupportTools<ProviderEntity>.FilterByEmail(providerEmail),
             new BsonDocument("$addToSet",
                 new BsonDocument("professions", new BsonDocument("$each", new BsonArray(professionNames)))));
     }
@@ -206,14 +206,14 @@ public class ProviderService(IRepository<ProviderEntity> providerRepository) : I
     public async Task<ProviderEntity?> RemoveProfessionAsync(string providerEmail, string professionName)
     {
         return await providerRepository.FindOneAndUpdateAsync(
-            new BsonDocument("email", providerEmail),
+            SupportTools<ProviderEntity>.FilterByEmail(providerEmail),
             new BsonDocument("$pull", new BsonDocument("professions", professionName)));
     }
 
     public async Task<ProviderEntity?> SetWorkHoursAsync(string providerEmail, int startHour, int endHour)
     {
         return await providerRepository.FindOneAndUpdateAsync(
-            new BsonDocument("email", providerEmail),
+            SupportTools<ProviderEntity>.FilterByEmail(providerEmail),
             new BsonDocument("$set", new BsonDocument
             {
                 { "work_day_start_hour", startHour },
@@ -239,7 +239,7 @@ public class ProviderService(IRepository<ProviderEntity> providerRepository) : I
     {
         if (days is null || days.Count == 0) return null;
 
-        var provider = await providerRepository.FindOneAsync(new BsonDocument("email", providerEmail));
+        var provider = await providerRepository.FindOneAsync(SupportTools<ProviderEntity>.FilterByEmail(providerEmail));
         if (provider is null) return null;
 
         // Incoming days win; everything else the provider already had is kept.
@@ -267,7 +267,7 @@ public class ProviderService(IRepository<ProviderEntity> providerRepository) : I
         }));
 
         return await providerRepository.FindOneAndUpdateAsync(
-            new BsonDocument("email", providerEmail),
+            SupportTools<ProviderEntity>.FilterByEmail(providerEmail),
             new BsonDocument("$set", new BsonDocument("work_week", serialised)));
     }
 
@@ -309,7 +309,7 @@ public class ProviderService(IRepository<ProviderEntity> providerRepository) : I
         return await providerRepository.FindOneAndUpdateAsync(
             new BsonDocument
             {
-                { "email", providerEmail },
+                { "email", Emails.Normalize(providerEmail) },
                 { "appointments.identifier", identifier }
             },
             update);
@@ -352,7 +352,7 @@ public class ProviderService(IRepository<ProviderEntity> providerRepository) : I
         return await providerRepository.FindOneAndUpdateAsync(
             new BsonDocument
             {
-                { "email", providerEmail },
+                { "email", Emails.Normalize(providerEmail) },
                 { "appointments.identifier", identifier }
             },
             new BsonDocument
@@ -385,7 +385,7 @@ public class ProviderService(IRepository<ProviderEntity> providerRepository) : I
         return await providerRepository.FindOneAndUpdateAsync(
             new BsonDocument
             {
-                { "email", providerEmail },
+                { "email", Emails.Normalize(providerEmail) },
                 { "appointments.identifier", identifier }
             },
             new BsonDocument("$set", new BsonDocument
@@ -417,7 +417,7 @@ public class ProviderService(IRepository<ProviderEntity> providerRepository) : I
         return await providerRepository.FindOneAndUpdateAsync(
             new BsonDocument
             {
-                { "email", providerEmail },
+                { "email", Emails.Normalize(providerEmail) },
                 { "appointments.identifier", identifier }
             },
             new BsonDocument
@@ -445,7 +445,7 @@ public class ProviderService(IRepository<ProviderEntity> providerRepository) : I
     public async Task<ProviderEntity?> SetAvatarAsync(string providerEmail, string avatarId)
     {
         return await providerRepository.FindOneAndUpdateAsync(
-            new BsonDocument("email", providerEmail),
+            SupportTools<ProviderEntity>.FilterByEmail(providerEmail),
             new BsonDocument("$set", new BsonDocument("avatar_id", avatarId)));
     }
 
@@ -453,7 +453,7 @@ public class ProviderService(IRepository<ProviderEntity> providerRepository) : I
         string providerEmail, DateTime? termsAcceptedAt, DateTime? privacyAcceptedAt)
     {
         return await providerRepository.FindOneAndUpdateAsync(
-            new BsonDocument("email", providerEmail),
+            SupportTools<ProviderEntity>.FilterByEmail(providerEmail),
             new BsonDocument("$set", new BsonDocument
             {
                 { "terms_accepted_at", ConsentTimestamp(termsAcceptedAt) },

@@ -60,7 +60,7 @@ public class NotificationService(IRepository<NotificationEntity> repository) : I
 
     private static BsonDocument FilterFor(string recipientEmail, bool unreadOnly)
     {
-        var filter = new BsonDocument("recipient_email", recipientEmail);
+        var filter = new BsonDocument("recipient_email", Emails.Normalize(recipientEmail));
         if (unreadOnly) filter.Add("is_read", false);
         return filter;
     }
