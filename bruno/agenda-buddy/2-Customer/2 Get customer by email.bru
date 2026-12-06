@@ -7,6 +7,10 @@ get {
   url: {{gatewayUrl}}/api/v1/customers/{{customerEmail}}
 }
 docs {
-  Authenticated but **not** role-gated — a customer legitimately reads their own record through here.
-  Only the *list* route requires the `Provider` role.
+  Three outcomes, decided per request:
+  - **The owner** (`sub` matches the address) gets the full `CustomerEntity`.
+  - **A Provider related to this customer** (the customer subscribes to them, or they share an appointment)
+    gets the `CustomerContact` projection — names, email, avatar, and at most the caller's own subscription
+    entry. No phone, Stripe, payment-method, consent or appointment fields.
+  - **Anyone else** gets `404`, the same answer as a missing customer, so the route is not an existence oracle.
 }

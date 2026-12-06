@@ -12,7 +12,21 @@ public class AddProviderCommandHandler(
     {
         GuardClause.ArgumentIsNotNull(request, nameof(request));
 
-        var providerEntity = request.ProviderEntity;
+        // Built from an allowlist rather than stored as sent. Payment readiness, the embedded appointment book,
+        // the subscriber list, services, professions, working hours, consent and is_active each have their own
+        // server-side write path; accepting them here let a caller forge a payment-ready account or a client
+        // roster at sign-up.
+        var submitted = request.ProviderEntity;
+        var providerEntity = new ProviderEntity
+        {
+            Id = ObjectId.GenerateNewId(),
+            FirstName = submitted.FirstName,
+            LastName = submitted.LastName,
+            Email = submitted.Email,
+            PhoneNumber = submitted.PhoneNumber,
+            AvatarId = submitted.AvatarId,
+            TimeZoneId = submitted.TimeZoneId
+        };
 
         // The email is the identity — it is what OwnershipGuard authorises off, what a message thread is
         // keyed on and what a subscription names. A person may hold several addresses and any number of

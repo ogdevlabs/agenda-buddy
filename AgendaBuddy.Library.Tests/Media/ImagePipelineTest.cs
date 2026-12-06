@@ -91,6 +91,33 @@ public class ImagePipelineTest
     }
 
     [Fact]
+    public async Task ProcessAsync_APngOverTheUnscaledPixelCap_IsTooManyPixelsBeforeDecoding()
+    {
+        // 4001x4000 is 16.004 MP: under the JPEG cap, over the cap for a format that decodes at full size.
+        var result = await _pipeline.ProcessAsync(TestImages.PngDeclaring(4001, 4000));
+
+        Assert.Equal(ImageRejections.TooManyPixels, result.Rejection);
+    }
+
+    [Fact]
+    public async Task ProcessAsync_APngAtTheUnscaledPixelCap_IsNotRejectedForPixels()
+    {
+        // A header-only PNG at exactly the cap passes the pixel check and fails later, on decode.
+        var result = await _pipeline.ProcessAsync(TestImages.PngDeclaring(4000, 4000));
+
+        Assert.NotEqual(ImageRejections.TooManyPixels, result.Rejection);
+    }
+
+    [Fact]
+    public async Task ProcessAsync_AJpegOverTheUnscaledPixelCap_IsStillAccepted()
+    {
+        var result = await _pipeline.ProcessAsync(TestImages.Encode(4100, 4000, SKEncodedImageFormat.Jpeg));
+
+        Assert.Null(result.Rejection);
+        Assert.Equal(ImagePipeline.FullMaxSide, result.Image!.Width);
+    }
+
+    [Fact]
     public async Task ProcessAsync_ALargeImage_IsDownscaledToTheFullAndThumbLimits()
     {
         var input = TestImages.Encode(3200, 1600, SKEncodedImageFormat.Jpeg);

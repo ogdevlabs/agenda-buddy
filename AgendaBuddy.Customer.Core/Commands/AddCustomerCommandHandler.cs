@@ -12,7 +12,19 @@ public class AddCustomerCommandHandler(
     {
         GuardClause.ArgumentIsNotNull(request, nameof(request));
 
-        var customerEntity = request.CustomerEntity;
+        // Built from an allowlist rather than stored as sent. Subscriptions, appointments, payment and consent
+        // fields each have their own server-side write path; accepting them here let a caller forge a
+        // subscription (which is what opens messaging) or a consent record nobody gave.
+        var submitted = request.CustomerEntity;
+        var customerEntity = new CustomerEntity
+        {
+            Id = ObjectId.GenerateNewId(),
+            FirstName = submitted.FirstName,
+            LastName = submitted.LastName,
+            Email = submitted.Email,
+            PhoneNumber = submitted.PhoneNumber,
+            AvatarId = submitted.AvatarId
+        };
 
         // The email is the identity — see AddProviderCommandHandler for the same reasoning. Matching on
         // first+last name refused a genuinely new account because somebody already shared its holder's name.

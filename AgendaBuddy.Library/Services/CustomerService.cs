@@ -1,3 +1,5 @@
+using System.Text.RegularExpressions;
+
 namespace AgendaBuddy.Library.Services;
 
 public class CustomerService(IRepository<CustomerEntity> customerRepository) : ICustomerService
@@ -14,6 +16,21 @@ public class CustomerService(IRepository<CustomerEntity> customerRepository) : I
     public async Task<(IEnumerable<CustomerEntity> Items, long TotalCount)> GetPagedCustomersAsync(int skip, int take)
     {
         return await customerRepository.GetPagedAsync(skip, take);
+    }
+
+    public async Task<(IEnumerable<CustomerEntity> Items, long TotalCount)> GetPagedRelatedCustomersAsync(
+        string providerEmail, IReadOnlyCollection<string> counterpartEmails, int skip, int take)
+    {
+        var related = new BsonArray
+        {
+            new BsonDocument("subscribed_provider_collection",
+                new BsonRegularExpression($"^{Regex.Escape(providerEmail)}$", "i"))
+        };
+
+        if (counterpartEmails.Count > 0)
+            related.Add(new BsonDocument("email", new BsonDocument("$in", new BsonArray(counterpartEmails))));
+
+        return await customerRepository.GetPagedAsync(new BsonDocument("$or", related), skip, take);
     }
 
     public async Task AddCustomerAsync(CustomerEntity customerEntity)

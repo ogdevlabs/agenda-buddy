@@ -15,3 +15,4 @@ global using AgendaBuddy.Library.Tools;
 global using MediatR;
 global using MongoDB.Bson;
 global using System.Text.Json;
+global using AgendaBuddy.Customer.Domain.Responses;

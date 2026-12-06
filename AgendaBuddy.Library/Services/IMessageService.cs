@@ -3,9 +3,14 @@ namespace AgendaBuddy.Library.Services;
 public interface IMessageService
 {
     Task SendMessageAsync(MessageEntity message);
-    Task<IEnumerable<MessageEntity>> GetThreadAsync(string senderEmail, string recipientEmail);
-    /// <summary>Every message <paramref name="participantEmail"/> is a party to — sent as well as received.</summary>
-    Task<IEnumerable<MessageEntity>> GetInboxAsync(string participantEmail);
+    /// <summary>The newest <paramref name="limit"/> messages of the thread, oldest first. Clamped, never rejected.</summary>
+    Task<IEnumerable<MessageEntity>> GetThreadAsync(string senderEmail, string recipientEmail, int? limit = null);
+
+    /// <summary>
+    /// The newest <paramref name="limit"/> messages <paramref name="participantEmail"/> is a party to — sent as
+    /// well as received — oldest first. Clamped, never rejected.
+    /// </summary>
+    Task<IEnumerable<MessageEntity>> GetInboxAsync(string participantEmail, int? limit = null);
     Task MarkReadAsync(string messageId);
 
     /// <summary>

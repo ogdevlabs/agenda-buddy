@@ -12,6 +12,17 @@ public interface ICustomerService
     /// </summary>
     Task<(IEnumerable<CustomerEntity> Items, long TotalCount)> GetPagedCustomersAsync(int skip, int take);
 
+    /// <summary>
+    /// One page of the customers related to <paramref name="providerEmail"/>: those subscribed to them, plus
+    /// any whose address is in <paramref name="counterpartEmails"/> (the provider's appointment counterparties).
+    /// </summary>
+    /// <remarks>
+    /// Filtered in the database rather than after the read, so the page size and total describe the related set
+    /// and say nothing about how many customers exist overall.
+    /// </remarks>
+    Task<(IEnumerable<CustomerEntity> Items, long TotalCount)> GetPagedRelatedCustomersAsync(
+        string providerEmail, IReadOnlyCollection<string> counterpartEmails, int skip, int take);
+
     Task AddCustomerAsync(CustomerEntity customerEntity);
     Task<bool> UpdateCustomerAsync(string id, CustomerEntity customerEntity);
     Task DeleteCustomerAsync(string id);

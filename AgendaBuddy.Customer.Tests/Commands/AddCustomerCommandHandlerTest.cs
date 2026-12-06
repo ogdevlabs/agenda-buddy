@@ -22,7 +22,7 @@ public class AddCustomerCommandHandlerTest
         var result = await handler.Handle(new AddCustomerCommand { CustomerEntity = customer }, CancellationToken.None);
 
         Assert.True(result.IsSuccess);
-        customerService.Verify(c => c.AddCustomerAsync(customer), Times.Once);
+        customerService.Verify(c => c.AddCustomerAsync(It.Is<CustomerEntity>(stored => stored.Email == customer.Email)), Times.Once);
         eventStore.Verify(e => e.SaveAsync(It.Is<Event>(ev => ev.Status == "Success" && ev.Type == "AddCustomerCommand")), Times.Once);
         mediator.Verify(m => m.Publish(It.IsAny<INotification>(), It.IsAny<CancellationToken>()), Times.Once);
     }
@@ -103,7 +103,7 @@ public class AddCustomerCommandHandlerTest
         var result = await handler.Handle(new AddCustomerCommand { CustomerEntity = second }, CancellationToken.None);
 
         Assert.True(result.IsSuccess);
-        customerService.Verify(c => c.AddCustomerAsync(second), Times.Once);
+        customerService.Verify(c => c.AddCustomerAsync(It.Is<CustomerEntity>(stored => stored.Email == second.Email)), Times.Once);
     }
 
     [Fact]
@@ -129,9 +129,9 @@ public class AddCustomerCommandHandlerTest
         var handler = new AddCustomerCommandHandler(
             Mock.Of<IMediator>(), customerService.Object, Mock.Of<IEventStore>());
 
-        await handler.Handle(new AddCustomerCommand { CustomerEntity = customer }, CancellationToken.None);
+        var result = await handler.Handle(new AddCustomerCommand { CustomerEntity = customer }, CancellationToken.None);
 
-        Assert.Contains(customer.AvatarId, AvatarCatalog.Ids);
+        Assert.Contains(result.Value.AvatarId, AvatarCatalog.Ids);
     }
 
     // A caller that chose one has chosen deliberately; creation must not overwrite it.
@@ -145,9 +145,9 @@ public class AddCustomerCommandHandlerTest
         var handler = new AddCustomerCommandHandler(
             Mock.Of<IMediator>(), customerService.Object, Mock.Of<IEventStore>());
 
-        await handler.Handle(new AddCustomerCommand { CustomerEntity = customer }, CancellationToken.None);
+        var result = await handler.Handle(new AddCustomerCommand { CustomerEntity = customer }, CancellationToken.None);
 
-        Assert.Equal("avatar_11", customer.AvatarId);
+        Assert.Equal("avatar_11", result.Value.AvatarId);
     }
 
     // An id this build does not ship is replaced rather than stored, so the client is never asked for a
@@ -162,9 +162,55 @@ public class AddCustomerCommandHandlerTest
         var handler = new AddCustomerCommandHandler(
             Mock.Of<IMediator>(), customerService.Object, Mock.Of<IEventStore>());
 
-        await handler.Handle(new AddCustomerCommand { CustomerEntity = customer }, CancellationToken.None);
+        var result = await handler.Handle(new AddCustomerCommand { CustomerEntity = customer }, CancellationToken.None);
 
-        Assert.NotEqual("avatar_99", customer.AvatarId);
-        Assert.Contains(customer.AvatarId, AvatarCatalog.Ids);
+        Assert.NotEqual("avatar_99", result.Value.AvatarId);
+        Assert.Contains(result.Value.AvatarId, AvatarCatalog.Ids);
+    }
+
+    // ── Mass assignment ─────────────────────────────────────────────────────────────────────────────
+    // Only names, phone and avatar come from the body. A forged subscription is what opens messaging and the
+    // showcase lookup; forged payment and consent fields are records nobody created.
+
+    [Fact]
+    public async Task Handle_StoresOnlyTheAllowlistedFields()
+    {
+        var forged = Customer();
+        forged.PhoneNumber = "+15550100";
+        forged.SubscribedProviderCollection = ["victim-provider@example.com"];
+        forged.AppointmentCollection = ["forged-appointment"];
+        forged.StripeCustomerId = "cus_forged";
+        forged.StripeDefaultPaymentMethodId = "pm_forged";
+        forged.PaymentMethodLabel = "Visa 4242";
+        forged.PaymentMethodType = "card";
+        forged.PaymentMethodBrand = "visa";
+        forged.PaymentMethodLast4 = "4242";
+        forged.TermsAcceptedAt = new DateTime(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        forged.PrivacyAcceptedAt = new DateTime(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        CustomerEntity? stored = null;
+        var customerService = new Mock<ICustomerService>();
+        customerService.Setup(c => c.FindCustomerAsync(It.IsAny<BsonDocument>())).ReturnsAsync((CustomerEntity)null!);
+        customerService.Setup(c => c.AddCustomerAsync(It.IsAny<CustomerEntity>()))
+                       .Callback<CustomerEntity>(entity => stored = entity);
+        var handler = new AddCustomerCommandHandler(
+            Mock.Of<IMediator>(), customerService.Object, Mock.Of<IEventStore>());
+
+        await handler.Handle(new AddCustomerCommand { CustomerEntity = forged }, CancellationToken.None);
+
+        Assert.NotNull(stored);
+        Assert.Equal("Ada", stored!.FirstName);
+        Assert.Equal("customer@example.com", stored.Email);
+        Assert.Equal("+15550100", stored.PhoneNumber);
+        Assert.Empty(stored.SubscribedProviderCollection!);
+        Assert.Empty(stored.AppointmentCollection!);
+        Assert.Null(stored.StripeCustomerId);
+        Assert.Null(stored.StripeDefaultPaymentMethodId);
+        Assert.Null(stored.PaymentMethodLabel);
+        Assert.Null(stored.PaymentMethodType);
+        Assert.Null(stored.PaymentMethodBrand);
+        Assert.Null(stored.PaymentMethodLast4);
+        Assert.Null(stored.TermsAcceptedAt);
+        Assert.Null(stored.PrivacyAcceptedAt);
+        Assert.NotEqual(ObjectId.Empty, stored.Id);
     }
 }

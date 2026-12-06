@@ -48,7 +48,7 @@ public class ProviderModule : ICarterModule
                     // what the directory reads, the unfiltered one is the route's default.
                     await cache.RemoveAsync("providers-p1-s25-bTrue", cancellationToken);
                     await cache.RemoveAsync("providers-p1-s25-bFalse", cancellationToken);
-                    return TypedResults.Created($"/api/v1/providers/{providerEntity.Id}", DataResponse<ProviderEntity>.Ok(result.Value));
+                    return TypedResults.Created($"/api/v1/providers/{result.Value.Id}", DataResponse<ProviderEntity>.Ok(result.Value));
                 }
 
                 return TypedResults.ValidationProblem(GenerateErrorMessage(

@@ -79,6 +79,8 @@ public class CustomerAuditTest(ServiceHostFixture<CustomerAnchor> host, CryptoSe
     public async Task AC7_ACreate_WritesASuccessAuditEvent()
     {
         using var service = host.StartService("Production");
+        // The body's email must be the caller's own: creating a profile under another address is refused.
+        var creator = $"customer-audit-create-{Guid.NewGuid():N}@example.com";
 
         var request = new HttpRequestMessage(HttpMethod.Post, "api/v1/customers")
         {
@@ -86,12 +88,12 @@ public class CustomerAuditTest(ServiceHostFixture<CustomerAnchor> host, CryptoSe
             {
                 FirstName = "Audit",
                 LastName = $"Create-{Guid.NewGuid():N}",
-                Email = $"customer-audit-create-{Guid.NewGuid():N}@example.com",
+                Email = creator,
             }),
             Headers =
             {
                 Authorization = new AuthenticationHeaderValue(
-                    "Bearer", _tokens.CreateToken(Email, TokenFactory.CustomerRole)),
+                    "Bearer", _tokens.CreateToken(creator, TokenFactory.CustomerRole)),
             },
         };
 

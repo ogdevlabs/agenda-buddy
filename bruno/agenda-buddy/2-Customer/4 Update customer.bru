@@ -15,6 +15,10 @@ body:json {
   }
 }
 docs {
+  Only `firstName`, `lastName` and `phoneNumber` are taken from the body. The stored `email` is kept even if
+  the body names another, and subscriptions, appointments, avatar, consent and payment fields always come
+  from the stored record — use the dedicated `/avatar` and `/consent` routes for those.
+
   **This is the route that proves the central 403 works.** F-016 deliberately **removed** its local
   `try/catch (ForbiddenException)` so nothing but `AgendaBuddyExceptionHandler` turns the guard's
   exception into a `403`. Before F-016 this line without a catch produced a `500` — and in `Production`,

@@ -39,7 +39,13 @@ public class ProviderPersistenceTest(ServiceHostFixture<ProviderAnchor> host, Cr
                 FirstName = "Before",
                 LastName = "Update",
                 Email = Email,
+                ServiceEntities = [new ServiceEntity { Name = "60-min session", Description = "a real service", Fee = 65m }],
+                SubscribedCustomerCollection = [SubscribedCustomer],
+                IsActive = true,
             });
+
+        // The PUT carries the profile fields only. Services, subscribers and is_active are server-owned and have
+        // their own write paths, so what this asserts is that a profile save leaves them exactly as stored.
 
         var putRequest = new HttpRequestMessage(HttpMethod.Put, $"api/v1/providers/{Email}")
         {
@@ -48,12 +54,6 @@ public class ProviderPersistenceTest(ServiceHostFixture<ProviderAnchor> host, Cr
                 FirstName = "After",
                 LastName = "Update",
                 Email,
-                ServiceEntities = new[]
-                {
-                    new { Name = "60-min session", Description = "a real service", Fee = 65m },
-                },
-                SubscribedCustomerCollection = new[] { SubscribedCustomer },
-                IsActive = true,
             }),
             Headers =
             {

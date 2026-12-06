@@ -15,7 +15,7 @@ public static class ImageRejections
     {
         UnsupportedFormat => "Use a JPEG, PNG or WebP photo.",
         TooLarge => "This photo is larger than 5 MB.",
-        TooManyPixels => "This photo has more than 40 megapixels.",
+        TooManyPixels => "This photo has more than 40 megapixels (16 for a PNG or WebP).",
         DimensionExceeded => "This photo is more than 8000 pixels on a side.",
         _ => "This file couldn't be opened as a photo."
     };
@@ -42,6 +42,12 @@ public sealed class ImagePipeline
     public const int MaxBytes = 5 * 1024 * 1024;
     public const int MaxSide = 8000;
     public const long MaxPixels = 40_000_000;
+
+    /// <summary>
+    /// The pixel cap for formats the codec cannot decode at a reduced scale. Only JPEG scales on decode, so a PNG
+    /// or WebP is decoded at full size into a 4-byte-per-pixel buffer: at 40 MP that is 160 MB per decode.
+    /// </summary>
+    public const long MaxUnscaledPixels = 16_000_000;
     public const int FullMaxSide = 1600;
     public const int ThumbMaxSide = 480;
     public const int JpegQuality = 85;
@@ -92,7 +98,10 @@ public sealed class ImagePipeline
             return ImagePipelineResult.Rejected(ImageRejections.Undecodable);
         if (declared.Width > MaxSide || declared.Height > MaxSide)
             return ImagePipelineResult.Rejected(ImageRejections.DimensionExceeded);
-        if ((long)declared.Width * declared.Height > MaxPixels)
+        var pixels = (long)declared.Width * declared.Height;
+        if (pixels > MaxPixels)
+            return ImagePipelineResult.Rejected(ImageRejections.TooManyPixels);
+        if (codec.EncodedFormat != SKEncodedImageFormat.Jpeg && pixels > MaxUnscaledPixels)
             return ImagePipelineResult.Rejected(ImageRejections.TooManyPixels);
 
         using var decoded = Decode(codec, declared);

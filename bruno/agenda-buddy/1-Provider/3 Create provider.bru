@@ -23,6 +23,10 @@ docs {
 
   Try it with a `Customer`-role token, or with someone else's email — both give `403`.
 
+  Only `firstName`, `lastName`, `email`, `phoneNumber`, `avatarId` and `timeZoneId` are read from the body.
+  Stripe readiness, `isActive`, appointments, subscribers, services, professions, working hours and consent
+  are reset whatever is sent — each has its own write path.
+
   Profile creation writes MongoDB and dispatches through MediatR in-process. There is no broker or topic
   creation dependency, so an unavailable message broker cannot block signup.
 }

@@ -103,32 +103,75 @@ public class MessageServiceTest
 
     // The driver answers in natural order without a sort, which is insertion order only until something
     // deletes a document — a conversation rendered "message 1, message 2, message 24, message 9, message 1".
+    // Capped from the newest end in the database, then handed back oldest first -- the order the views render.
     [Fact]
-    public async Task GetThreadAsync_SortsOldestFirstInTheDatabase()
+    public async Task GetThreadAsync_ReadsTheNewestFromTheDatabaseAndReturnsThemOldestFirst()
     {
         BsonDocument? sort = null;
+        var newestFirst = new List<MessageEntity>
+        {
+            new() { Body = "third" }, new() { Body = "second" }, new() { Body = "first" }
+        };
         _repoMock.Setup(r => r.FindAllAsync(It.IsAny<BsonDocument>(), It.IsAny<BsonDocument>(), It.IsAny<int>()))
             .Callback<BsonDocument, BsonDocument, int>((_, s, _) => sort = s)
-            .ReturnsAsync(new List<MessageEntity>());
+            .ReturnsAsync(newestFirst);
 
-        await _svc.GetThreadAsync("p@example.com", "c@example.com");
+        var thread = await _svc.GetThreadAsync("p@example.com", "c@example.com");
 
         Assert.NotNull(sort);
-        Assert.Equal(1, sort!["sent_at"].AsInt32);
+        Assert.Equal(-1, sort!["sent_at"].AsInt32);
+        Assert.Equal(["first", "second", "third"], thread.Select(m => m.Body));
     }
 
     [Fact]
-    public async Task GetInboxAsync_SortsInTheDatabase()
+    public async Task GetInboxAsync_ReadsTheNewestFromTheDatabaseAndReturnsThemOldestFirst()
     {
         BsonDocument? sort = null;
         _repoMock.Setup(r => r.FindAllAsync(It.IsAny<BsonDocument>(), It.IsAny<BsonDocument>(), It.IsAny<int>()))
             .Callback<BsonDocument, BsonDocument, int>((_, s, _) => sort = s)
-            .ReturnsAsync(new List<MessageEntity>());
+            .ReturnsAsync(new List<MessageEntity> { new() { Body = "newer" }, new() { Body = "older" } });
 
-        await _svc.GetInboxAsync("p@example.com");
+        var inbox = await _svc.GetInboxAsync("p@example.com");
 
         Assert.NotNull(sort);
-        Assert.Equal(1, sort!["sent_at"].AsInt32);
+        Assert.Equal(-1, sort!["sent_at"].AsInt32);
+        Assert.Equal(["older", "newer"], inbox.Select(m => m.Body));
+    }
+
+    // An unbounded read was a response one busy correspondent could grow without limit.
+    [Theory]
+    [InlineData(null, MessageService.MaxReadLimit)]
+    [InlineData(0, MessageService.MaxReadLimit)]
+    [InlineData(-5, MessageService.MaxReadLimit)]
+    [InlineData(10, 10)]
+    [InlineData(100000, MessageService.MaxReadLimit)]
+    public async Task GetInboxAsync_IsBoundedAndClampsTheLimit(int? requested, int expected)
+    {
+        var limit = -1;
+        _repoMock.Setup(r => r.FindAllAsync(It.IsAny<BsonDocument>(), It.IsAny<BsonDocument>(), It.IsAny<int>()))
+            .Callback<BsonDocument, BsonDocument, int>((_, _, l) => limit = l)
+            .ReturnsAsync(new List<MessageEntity>());
+
+        await _svc.GetInboxAsync("p@example.com", requested);
+
+        Assert.Equal(expected, limit);
+    }
+
+    [Theory]
+    [InlineData(null, MessageService.DefaultThreadLimit)]
+    [InlineData(0, MessageService.DefaultThreadLimit)]
+    [InlineData(25, 25)]
+    [InlineData(int.MaxValue, MessageService.MaxReadLimit)]
+    public async Task GetThreadAsync_IsBoundedAndClampsTheLimit(int? requested, int expected)
+    {
+        var limit = -1;
+        _repoMock.Setup(r => r.FindAllAsync(It.IsAny<BsonDocument>(), It.IsAny<BsonDocument>(), It.IsAny<int>()))
+            .Callback<BsonDocument, BsonDocument, int>((_, _, l) => limit = l)
+            .ReturnsAsync(new List<MessageEntity>());
+
+        await _svc.GetThreadAsync("p@example.com", "c@example.com", requested);
+
+        Assert.Equal(expected, limit);
     }
 
     [Fact]

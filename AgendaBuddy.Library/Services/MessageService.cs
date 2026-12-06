@@ -5,20 +5,29 @@ namespace AgendaBuddy.Library.Services;
 public class MessageService(IRepository<MessageEntity> repository) : IMessageService
 {
     /// <summary>
-    /// Oldest first. A conversation is read downwards, so this is the only order the thread view can render
-    /// without sorting a full read in memory.
-    /// </summary>
-    /// <remarks>
-    /// Without it the driver answers in natural order, which happens to be insertion order until something
-    /// deletes a document — so a thread rendered "message 1, message 2, message 24, message 9, message 1".
-    /// </remarks>
-    private static readonly BsonDocument OldestFirst = new("sent_at", 1);
-
-    /// <summary>
     /// The longest body the store will accept. Generous enough for a long explanation, bounded because the
     /// thread view renders every body as wrapped text in a 280pt bubble and nothing else caps it.
     /// </summary>
     public const int MaxBodyLength = 4000;
+
+    /// <summary>The most messages one read returns. A limit above it is clamped to it.</summary>
+    public const int MaxReadLimit = 200;
+
+    /// <summary>A thread read with no limit returns this many of its newest messages.</summary>
+    public const int DefaultThreadLimit = 100;
+
+    /// <summary>
+    /// Sorted explicitly: without it the driver answers in natural order, which happens to be insertion order
+    /// until something deletes a document — so a thread rendered "message 1, message 2, message 24, message 9".
+    /// </summary>
+    private static readonly BsonDocument NewestFirst = new BsonDocument { { "sent_at", -1 }, { "_id", -1 } };
+
+    /// <summary>
+    /// <paramref name="requested"/> clamped to 1..<see cref="MaxReadLimit"/>. Zero, negative or absent means
+    /// "unspecified" and takes <paramref name="fallback"/>.
+    /// </summary>
+    public static int ClampLimit(int? requested, int fallback) =>
+        requested is null or < 1 ? fallback : Math.Min(requested.Value, MaxReadLimit);
 
     public async Task SendMessageAsync(MessageEntity message)
     {
@@ -27,10 +36,10 @@ public class MessageService(IRepository<MessageEntity> repository) : IMessageSer
         await repository.InsertAsync(message);
     }
 
-    public async Task<IEnumerable<MessageEntity>> GetThreadAsync(string senderEmail, string recipientEmail)
+    public async Task<IEnumerable<MessageEntity>> GetThreadAsync(string senderEmail, string recipientEmail, int? limit = null)
     {
         var filter = new BsonDocument("thread_id", ThreadIdFor(senderEmail, recipientEmail));
-        return await repository.FindAllAsync(filter, OldestFirst, int.MaxValue);
+        return await NewestAsOldestFirstAsync(filter, ClampLimit(limit, DefaultThreadLimit));
     }
 
     /// <summary>
@@ -42,20 +51,27 @@ public class MessageService(IRepository<MessageEntity> repository) : IMessageSer
     /// group and the inbox drew its "no messages yet" empty state over a live conversation until the other
     /// side replied. A thread has two participants and both of them own it.
     /// <para>
-    /// ⚠️ Deliberately <b>not</b> bounded the way a notification inbox is. The client derives the thread list
-    /// from this flat result, so capping it at the newest N messages would drop whole conversations from the
-    /// list rather than trim each one — a provider with N recent messages in one thread would see only that
-    /// thread. Bounding it needs a server-side per-thread summary instead, which is a different shape.
+    /// ⚠️ Bounded to the newest <see cref="MaxReadLimit"/> messages by default. The client derives the thread
+    /// list from this flat result, so the cap drops the OLDEST conversations from the list once more than that
+    /// many messages exist; an unbounded read was a response, and a database scan, that one busy correspondent
+    /// could grow without limit. A server-side per-thread summary is the shape that removes the trade-off.
     /// </para>
     /// </remarks>
-    public async Task<IEnumerable<MessageEntity>> GetInboxAsync(string participantEmail)
+    public async Task<IEnumerable<MessageEntity>> GetInboxAsync(string participantEmail, int? limit = null)
     {
         var filter = new BsonDocument("$or", new BsonArray
         {
             new BsonDocument("recipient_email", participantEmail),
             new BsonDocument("sender_email", participantEmail)
         });
-        return await repository.FindAllAsync(filter, OldestFirst, int.MaxValue);
+        return await NewestAsOldestFirstAsync(filter, ClampLimit(limit, MaxReadLimit));
+    }
+
+    // Capped from the newest end in the database, then returned oldest first, the only order the views render.
+    private async Task<IEnumerable<MessageEntity>> NewestAsOldestFirstAsync(BsonDocument filter, int limit)
+    {
+        var newest = await repository.FindAllAsync(filter, NewestFirst, limit);
+        return newest.Reverse().ToList();
     }
 
     /// <remarks>
