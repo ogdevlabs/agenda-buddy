@@ -709,6 +709,10 @@
             "type": "string",
             "nullable": true
           },
+          "phoneNumber": {
+            "type": "string",
+            "nullable": true
+          },
           "avatarId": {
             "type": "string",
             "nullable": true

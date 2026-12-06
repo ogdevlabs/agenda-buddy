@@ -3,12 +3,14 @@ using MongoDB.Bson;
 namespace AgendaBuddy.Customer.Domain.Responses;
 
 /// <summary>
-/// A customer as seen by a provider they are related to: who they are and how to draw them, nothing more.
+/// A customer as seen by a provider they are related to: who they are, how to draw them and how to reach them.
 /// </summary>
 /// <remarks>
 /// <para>
-/// Absence is by construction — there is no field for a phone number, a Stripe id, a payment-method label,
-/// consent timestamps or the appointment list, so none can leak through a forgotten filtering step.
+/// Absence is by construction — there is no field for a Stripe id, a payment-method label, consent timestamps or
+/// the appointment list, so none can leak through a forgotten filtering step. The phone number is included because
+/// this shape is only ever built for a provider the customer subscribes to or has booked with, who needs a way to
+/// reach the people on their calendar.
 /// </para>
 /// <para>
 /// <see cref="SubscribedProviderCollection"/> carries at most one entry: the viewing provider's own address,
@@ -27,6 +29,8 @@ public sealed class CustomerContact
 
     public string? Email { get; init; }
 
+    public string? PhoneNumber { get; init; }
+
     public string AvatarId { get; init; } = string.Empty;
 
     public List<string> SubscribedProviderCollection { get; init; } = [];
@@ -37,6 +41,7 @@ public sealed class CustomerContact
         FirstName = customer.FirstName,
         LastName = customer.LastName,
         Email = customer.Email,
+        PhoneNumber = customer.PhoneNumber,
         AvatarId = customer.AvatarId,
         SubscribedProviderCollection = SubscribesTo(customer, viewingProviderEmail) ? [viewingProviderEmail] : []
     };

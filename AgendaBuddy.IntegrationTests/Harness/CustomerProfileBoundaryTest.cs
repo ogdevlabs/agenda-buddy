@@ -58,9 +58,12 @@ public class CustomerProfileBoundaryTest(ServiceHostFixture<CustomerAnchor> host
             AppointmentCollection = ["alice-appointment"]
         });
 
+    /// <summary>
+    /// What no provider ever sees. The phone number is deliberately not here: a provider is shown it for their
+    /// own clients only, and the unrelated-caller tests assert its absence separately.
+    /// </summary>
     private static void AssertNoPrivateFields(string body)
     {
-        Assert.DoesNotContain(AlicePhone, body);
         Assert.DoesNotContain(AliceStripe, body);
         Assert.DoesNotContain("pm_alice_secret", body);
         Assert.DoesNotContain(AliceCard, body);
@@ -82,6 +85,7 @@ public class CustomerProfileBoundaryTest(ServiceHostFixture<CustomerAnchor> host
 
         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
         Assert.DoesNotContain("Liddell", body);
+        Assert.DoesNotContain(AlicePhone, body);
         AssertNoPrivateFields(body);
     }
 
@@ -95,6 +99,7 @@ public class CustomerProfileBoundaryTest(ServiceHostFixture<CustomerAnchor> host
             Request(HttpMethod.Get, $"api/v1/customers/{Alice}", Stranger, TokenFactory.ProviderRole));
 
         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+        Assert.DoesNotContain(AlicePhone, await response.Content.ReadAsStringAsync());
     }
 
     [Fact]
@@ -109,6 +114,7 @@ public class CustomerProfileBoundaryTest(ServiceHostFixture<CustomerAnchor> host
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Contains("Liddell", body);
+        Assert.Contains(AlicePhone, body);
         AssertNoPrivateFields(body);
         Assert.DoesNotContain("another-coach", body);
     }

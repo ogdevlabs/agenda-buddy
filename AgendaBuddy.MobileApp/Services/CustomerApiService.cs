@@ -172,12 +172,11 @@ public class CustomerApiService : ICustomerApiService
 
     /// <summary>
     /// Customer's list route returns ADR-023's <c>{items, totalCount, page, pageSize}</c> envelope of
-    /// full <c>CustomerEntity</c> objects, not a bare array of the client's <see cref="CustomerSummary"/>
-    /// shape — deserializing straight into <c>List&lt;CustomerSummary&gt;</c> would fail against the
-    /// object root. Reads the envelope, maps only the fields <c>CustomerEntity</c> actually has
-    /// (Email, FirstName/LastName); the rest of <see cref="CustomerSummary"/> (Phone, LastSession,
-    /// TotalSessions, Availability) has no backend equivalent and stays at its default — a data-shape gap
-    /// out of this task's scope (route/verb/payload correctness only).
+    /// <c>CustomerContact</c> projections — names, email, phone, avatar, and the caller's own address in the
+    /// subscription list when the customer subscribes to them — not a bare array of the client's
+    /// <see cref="CustomerSummary"/> shape, so deserializing straight into <c>List&lt;CustomerSummary&gt;</c>
+    /// would fail against the object root. The rest of <see cref="CustomerSummary"/> (LastSession,
+    /// TotalSessions, Availability) has no backend equivalent and stays at its default.
     /// </summary>
     /// <remarks>
     /// The paged envelope itself sits one level deeper, under a "data" property

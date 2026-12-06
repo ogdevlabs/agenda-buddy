@@ -87,7 +87,7 @@ public class GetCustomersQueryHandlerTest
     }
 
     [Fact]
-    public async Task Handle_ProjectsEveryRowWithNoPhonePaymentConsentOrOtherSubscriptions()
+    public async Task Handle_ProjectsEveryRowWithThePhoneButNoPaymentConsentOrOtherSubscriptions()
     {
         var page = PageRequest.Clamp(1, 25);
         var customerService = new Mock<ICustomerService>();
@@ -103,7 +103,7 @@ public class GetCustomersQueryHandlerTest
         Assert.Equal([ProviderEmail], contact.SubscribedProviderCollection);
 
         var json = JsonSerializer.Serialize(contact);
-        Assert.DoesNotContain("+15550100", json);
+        Assert.Equal("+15550100", contact.PhoneNumber);
         Assert.DoesNotContain("cus_secret", json);
         Assert.DoesNotContain("pm_secret", json);
         Assert.DoesNotContain("4242", json);
@@ -184,7 +184,7 @@ public class GetCustomerContactQueryHandlerTest
 
         Assert.True(result.IsSuccess);
         Assert.Equal("ada@example.com", result.Value.Email);
-        Assert.DoesNotContain("+15550100", JsonSerializer.Serialize(result.Value));
+        Assert.Equal("+15550100", result.Value.PhoneNumber);
     }
 
     [Fact]
