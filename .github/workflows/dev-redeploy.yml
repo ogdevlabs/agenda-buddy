@@ -157,12 +157,15 @@ jobs:
     if: always()
     runs-on: ubuntu-24.04
     steps:
-      - run: |
+      - env:
+          DEPLOY_ENVIRONMENT: ${{ inputs.environment }}
+          PROVISION: ${{ inputs.provision }}
+        run: |
           {
-            echo "### ${{ inputs.environment }} after this redeploy"
+            echo "### $DEPLOY_ENVIRONMENT after this redeploy"
             echo
             echo "- deploy: ${{ needs.deploy.result }}"
-            if [ "${{ inputs.provision }}" = "true" ]; then
+            if [ "$PROVISION" = "true" ]; then
               echo "- provision: **ran** — infrastructure, parameters and secrets re-applied."
             else
               echo "- provision: skipped (application code only). A changed secret or parameter does NOT"

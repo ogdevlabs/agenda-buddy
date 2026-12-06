@@ -169,6 +169,8 @@ jobs:
         env:
           ISSUER: ${{ secrets.APPSTORE_ISSUER_ID }}
           KEY_ID: ${{ secrets.APPSTORE_KEY_ID }}
+          # Free text: passed as data, never substituted into the script.
+          NOTE: ${{ inputs.submit_note }}
         run: |
           set -euo pipefail
           xcrun altool --upload-app -f "$IPA" -t ios \
@@ -178,7 +180,7 @@ jobs:
             echo
             echo "- build number: \`${{ github.run_number }}\`"
             echo "- commit: \`${{ github.sha }}\`"
-            [ -n "${{ inputs.submit_note }}" ] && echo "- note: ${{ inputs.submit_note }}"
+            if [ -n "$NOTE" ]; then printf -- '- note: %s\n' "$NOTE"; fi
             echo
             echo "Apple processes the build before it appears in TestFlight, usually 5-15 minutes."
             echo "This workflow does NOT submit for review."

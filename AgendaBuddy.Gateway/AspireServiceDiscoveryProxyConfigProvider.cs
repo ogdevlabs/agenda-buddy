@@ -179,7 +179,10 @@ public sealed class AspireServiceDiscoveryProxyConfigProvider : IProxyConfigProv
             {
                 RouteId = spec.RouteId,
                 ClusterId = spec.ServiceName,
-                Match = new RouteMatch { Path = spec.PathPattern }
+                Match = new RouteMatch { Path = spec.PathPattern },
+                MaxRequestBodySize = GatewayLimits.RouteMaxRequestBodyBytes.TryGetValue(spec.RouteId, out var limit)
+                    ? limit
+                    : null
             });
 
             if (!clusters.ContainsKey(spec.ServiceName))

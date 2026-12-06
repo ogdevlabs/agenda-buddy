@@ -38,7 +38,7 @@ public class DevDataResetWorkflowTest
         Assert.Contains("action: start", workflow, StringComparison.Ordinal);
         Assert.Contains("needs: drain", workflow, StringComparison.Ordinal);
         Assert.Equal(4, workflow.Split("wait-for-container-app-drain.sh", StringSplitOptions.None).Length - 1);
-        Assert.Equal(5, workflow.Split("uses: azure/login@v2", StringSplitOptions.None).Length - 1);
+        Assert.Equal(5, workflow.Split("uses: azure/login@", StringSplitOptions.None).Length - 1);
         Assert.Contains("did not drain within 16 minutes", workflow, StringComparison.Ordinal);
         Assert.Contains("refusing to purge", workflow, StringComparison.Ordinal);
         Assert.Contains("always()", workflow, StringComparison.Ordinal);

@@ -216,7 +216,8 @@ public class GatewayNoRouteTest
             "https://agendabuddy.dev/errors/gateway-no-route", body.GetProperty("type").GetString());
         Assert.Equal("No backend service matches this path", body.GetProperty("title").GetString());
         Assert.Equal(404, body.GetProperty("status").GetInt32());
-        Assert.Contains(path, body.GetProperty("detail").GetString());
+        // The path is not echoed: a reflected request path is an injection surface for whatever renders it.
+        Assert.DoesNotContain(path, body.GetProperty("detail").GetString());
         Assert.True(body.TryGetProperty("requestId", out _), "gateway-no-route body must carry requestId.");
     }
 }

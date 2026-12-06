@@ -40,6 +40,9 @@ public static class Extensions
         // service's own call — see TransportSecurityExtensions for why that cannot be centralised here.
         builder.Services.AddAgendaBuddyTransportSecurity(builder.Configuration);
 
+        // Unlike HSTS, placed by a startup filter: it has to run before every service's own middleware.
+        builder.Services.AddAgendaBuddyForwardedHeaders(builder.Configuration);
+
         builder.Services.AddServiceDiscovery();
 
         builder.Services.ConfigureHttpClientDefaults(http =>

@@ -28,6 +28,12 @@ namespace AgendaBuddy.IntegrationTests.Harness;
 /// the moment someone adds <c>UseForwardedHeaders()</c> to a backend for real.
 /// </para>
 /// <para>
+/// Forwarded-header processing now exists in ServiceDefaults, but it is off unless
+/// <c>Security:ForwardedHeaders:Enabled</c> is set and then trusts private-network peers only, so with the
+/// default configuration used here a forwarded scheme is still never believed. <c>ForwardedHeadersTest</c> and
+/// <c>GatewayHardeningTest</c> cover the enabled case.
+/// </para>
+/// <para>
 /// Mirrors <c>TransportSecurityHeaderTest</c>'s direct-call assertions exactly, against Profession's
 /// anonymous <c>api/v1/professions</c> route (no JWT needed, so nothing here can be confounded by an
 /// auth failure) — the only addition is doing the same call a second way, through

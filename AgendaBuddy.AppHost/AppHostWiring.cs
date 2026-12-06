@@ -220,12 +220,36 @@ internal static class AppHostWiring
         // ingress. The seven domain services stay internal-only in the Cloud shape (see AddApi).
         if (deployTarget == DeploymentTarget.Cloud) gateway.WithExternalHttpEndpoints();
 
+        // The same configuration-gated controls as the seven services (see AddApi). The Gateway is the one
+        // process a browser or phone talks to directly, so it is where HSTS matters most.
+        if (deployTarget == DeploymentTarget.Local)
+        {
+            gateway.WithEnvironment("Security__Local", "true");
+        }
+        else
+        {
+            gateway.WithEnvironment("Security__Hsts__Enabled", "true");
+            gateway.WithEnvironment("Security__ForwardedHeaders__Enabled", "true");
+        }
+
         // A showcase QR encodes an absolute /go URL, and the Gateway is the only address a phone camera can
         // reach, so Provider is told the Gateway's own endpoint rather than deriving one from a request header.
         provider.WithEnvironment("Showcase__Go__BaseUrl", gateway.GetEndpoint("http"));
 
         // A calendar subscription URL is fetched by Apple's and Google's servers, which can reach only the Gateway.
-        calendar.WithEnvironment("CalendarFeed__BaseUrl", gateway.GetEndpoint("http"));
+        // In the cloud the endpoint's own URL carries its http scheme while the ingress serves TLS, and the feed URL
+        // is a bearer credential, so it is stated as https rather than relying on the ingress redirect.
+        var gatewayEndpoint = gateway.GetEndpoint("http");
+        if (deployTarget == DeploymentTarget.Cloud)
+        {
+            calendar.WithEnvironment(
+                "CalendarFeed__BaseUrl",
+                ReferenceExpression.Create($"https://{gatewayEndpoint.Property(EndpointProperty.Host)}"));
+        }
+        else
+        {
+            calendar.WithEnvironment("CalendarFeed__BaseUrl", gatewayEndpoint);
+        }
 
         return builder;
 
@@ -275,6 +299,10 @@ internal static class AppHostWiring
                 // edit to this file rather than an omission somewhere else. HSTS everywhere; the limiter
                 // only where BCrypt is spent.
                 service.WithEnvironment("Security__Hsts__Enabled", "true");
+
+                // Every request reaches a service through the ingress and the Gateway; without this the
+                // limiter partitions on a proxy's address and HSTS never sees a TLS request.
+                service.WithEnvironment("Security__ForwardedHeaders__Enabled", "true");
 
                 if (spendsBcrypt) service.WithEnvironment("Security__RateLimiting__Enabled", "true");
             }

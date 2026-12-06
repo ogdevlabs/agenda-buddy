@@ -110,7 +110,7 @@ jobs:
           echo "All required configuration present."
 
       - name: Setup Terraform
-        uses: hashicorp/setup-terraform@v3
+        uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3.1.2
         with:
           terraform_version: "~> 1.9"
 
@@ -121,12 +121,14 @@ jobs:
       # after that first one is unattended.
       - name: Terraform init
         working-directory: infra/terraform/environment
+        env:
+          DEPLOY_ENVIRONMENT: ${{ inputs.environment }}
         run: |
           terraform init -input=false \
             -backend-config="resource_group_name=${{ vars.TF_STATE_RESOURCE_GROUP }}" \
             -backend-config="storage_account_name=${{ vars.TF_STATE_STORAGE_ACCOUNT }}" \
             -backend-config="container_name=${{ vars.TF_STATE_CONTAINER }}" \
-            -backend-config="key=agenda-buddy-${{ inputs.environment }}.tfstate"
+            -backend-config="key=agenda-buddy-${DEPLOY_ENVIRONMENT}.tfstate"
 
       - name: Terraform apply
         working-directory: infra/terraform/environment
@@ -170,13 +172,13 @@ jobs:
       # Must precede any azd invocation: azd is not present on the runner image, so calling
       # `azd auth login` before this step fails with command not found.
       - name: Install azd
-        uses: Azure/setup-azd@v2
+        uses: Azure/setup-azd@413f112a14d9b57e38ed09d704c451124cd4ff08 # v2.4.1
 
       # Two separate credential stores, both needed. `azd auth login` authenticates azd only; the
       # Key Vault step below shells out to the az CLI, which reads none of azd's state and would
       # fail unauthenticated without this.
       - name: az login (federated, this environment's own identity)
-        uses: azure/login@v2
+        uses: azure/login@7184910d9eb2b1c5e48f7073824a90609bb9b6d6 # v2.3.1
         with:
           client-id: ${{ steps.tf.outputs.client_id }}
           tenant-id: ${{ vars.AZURE_TENANT_ID }}

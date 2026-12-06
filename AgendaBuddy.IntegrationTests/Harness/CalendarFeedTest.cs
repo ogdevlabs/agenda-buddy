@@ -19,6 +19,11 @@ public class CalendarFeedTest : IClassFixture<ServiceHostFixture<CalendarAnchor>
     private const string Provider = "feed-coach@example.com";
     private const string Customer = "feed-client@example.com";
 
+    private static readonly Dictionary<string, string> FeedBase = new()
+    {
+        ["CalendarFeed:BaseUrl"] = "https://gateway.example",
+    };
+
     private readonly ServiceHostFixture<CalendarAnchor> _calendarHost;
     private readonly ServiceHostFixture<CustomerAnchor> _customerHost;
     private readonly TokenFactory _tokens;
@@ -35,7 +40,7 @@ public class CalendarFeedTest : IClassFixture<ServiceHostFixture<CalendarAnchor>
 
     private async Task<ServiceHost> StartWithABookedSession()
     {
-        var service = _calendarHost.StartService("Production");
+        var service = _calendarHost.StartService("Production", FeedBase);
         var start = DateTime.UtcNow.Date.AddDays(3).AddHours(15);
 
         await service.Database.GetCollection<ProviderEntity>("providers").InsertOneAsync(new ProviderEntity
@@ -95,7 +100,7 @@ public class CalendarFeedTest : IClassFixture<ServiceHostFixture<CalendarAnchor>
     [InlineData("DELETE")]
     public async Task ManagingTheFeedRequiresAToken(string method)
     {
-        using var service = _calendarHost.StartService("Production");
+        using var service = _calendarHost.StartService("Production", FeedBase);
 
         var response = await service.Client.SendAsync(new HttpRequestMessage(new HttpMethod(method), "api/v1/calendar/feed"));
 
@@ -236,5 +241,45 @@ public class CalendarFeedTest : IClassFixture<ServiceHostFixture<CalendarAnchor>
 
         Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
         Assert.Empty(await feeds.Find(new BsonDocument("owner_email", Customer)).ToListAsync());
+    }
+
+    [Fact]
+    public async Task TheLinkIsBuiltOnTheConfiguredBase_NeverOnAForgedHost()
+    {
+        using var service = await StartWithABookedSession();
+        var request = AsOwner(HttpMethod.Post, Provider, TokenFactory.ProviderRole, new { language = "en" });
+        request.Headers.Host = "attacker.example";
+
+        var response = await service.Client.SendAsync(request);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        var url = new Uri(json.RootElement.GetProperty("data").GetProperty("url").GetString()!);
+        Assert.Equal("https", url.Scheme);
+        Assert.Equal("gateway.example", url.Host);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("http://gateway.example")]
+    [InlineData("not a url")]
+    public async Task ADeploymentWithNoTrustworthyBaseIssuesNoLink_AndRevokesNothing(string? baseUrl)
+    {
+        var settings = baseUrl is null
+            ? new Dictionary<string, string>()
+            : new Dictionary<string, string> { ["CalendarFeed:BaseUrl"] = baseUrl };
+        using var service = _calendarHost.StartService("Production", settings);
+        var feeds = service.Database.GetCollection<CalendarFeedEntity>("calendar_feeds");
+        var existing = CalendarFeedToken.Hash(CalendarFeedToken.New());
+        await feeds.InsertOneAsync(new CalendarFeedEntity(Provider, existing, "en"));
+
+        var request = AsOwner(HttpMethod.Post, Provider, TokenFactory.ProviderRole, new { language = "en" });
+        request.Headers.Host = "attacker.example";
+        var response = await service.Client.SendAsync(request);
+
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+        Assert.DoesNotContain("attacker.example", await response.Content.ReadAsStringAsync());
+        var stored = await feeds.Find(new BsonDocument("owner_email", Provider)).SingleAsync();
+        Assert.Equal(existing, stored.TokenHash);
     }
 }

@@ -43,8 +43,8 @@ resource "azuread_application_federated_identity_credential" "github" {
 # Contributor to create/update the ACA environment, ACR and container apps that azd's Bicep
 # publisher deploys; User Access Administrator because ACA's managed identity needs role
 # assignments of its own (e.g. AcrPull) that azd's generated Bicep creates as part of that
-# deploy. Both scoped to this environment's resource group only, never the subscription.
-# SUBSCRIPTION scope, not resource-group scope, and this is forced by azd rather than chosen.
+# deploy. Both are assigned at SUBSCRIPTION scope, not resource-group scope, and this is forced
+# by azd rather than chosen.
 #
 # Aspire's publisher generates `targetScope = 'subscription'` and declares the resource group as a
 # resource it creates itself (verified with `azd infra synth`). AZURE_RESOURCE_GROUP does not override

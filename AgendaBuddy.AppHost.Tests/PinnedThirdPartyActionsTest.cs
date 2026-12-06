@@ -58,4 +58,46 @@ public class PinnedThirdPartyActionsTest
 
         Assert.True(unpinned.Count == 0, "Unpinned third-party Action(s):\n" + string.Join('\n', unpinned));
     }
+
+    /// <summary>
+    /// Every action not published by GitHub itself (<c>actions/*</c>) and not a local <c>./</c> workflow is pinned
+    /// to a commit. Several run in jobs holding <c>id-token: write</c>, so a re-pointed tag would be handed a token
+    /// that can sign in to Azure.
+    /// </summary>
+    [Fact]
+    public void EveryThirdPartyActionInEveryWorkflowIsPinnedToACommitSha()
+    {
+        var workflows = Directory.GetFiles(Path.Combine(RepoRoot(), ".github", "workflows"), "*.yml");
+        var unpinned = new List<string>();
+        var checkedCount = 0;
+
+        foreach (var path in workflows)
+        {
+            var lines = File.ReadAllLines(path);
+            for (var index = 0; index < lines.Length; index++)
+            {
+                var match = Regex.Match(lines[index], @"^\s*(-\s+)?uses:\s*(?<target>[^\s#]+)");
+                if (!match.Success) continue;
+
+                var target = match.Groups["target"].Value.Trim('"', '\'');
+                if (target.StartsWith("./", StringComparison.Ordinal)
+                    || target.StartsWith("actions/", StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                checkedCount++;
+                var at = target.LastIndexOf('@');
+                if (at < 0 || !Regex.IsMatch(target[(at + 1)..], "^[0-9a-f]{40}$"))
+                {
+                    unpinned.Add($"{Path.GetFileName(path)}:{index + 1}: '{target}'");
+                }
+            }
+        }
+
+        Assert.True(checkedCount > 0, "Found no third-party actions; the guard is not reading the workflows.");
+        Assert.True(
+            unpinned.Count == 0,
+            "Third-party action(s) not pinned to a 40-character commit SHA:\n" + string.Join('\n', unpinned));
+    }
 }
