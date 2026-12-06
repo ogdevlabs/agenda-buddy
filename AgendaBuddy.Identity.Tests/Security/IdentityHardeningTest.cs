@@ -118,6 +118,46 @@ public class IdentityHardeningTest : IDisposable
     }
 
     [Fact]
+    public async Task RefreshReplay_AfterTheGraceWindow_EndsTheSessionForEveryone()
+    {
+        var first = await IdentityTestSession.RegisterConfirmedAsync(_svc, Email, Password, "Customer");
+        var second = (await _svc.RefreshAsync(first.RefreshToken))!;
+
+        _clock.Advance(IdentityService.RefreshReuseGrace + TimeSpan.FromSeconds(1));
+        await Assert.ThrowsAsync<UnauthorizedException>(() => _svc.RefreshAsync(first.RefreshToken));
+
+        // The current holder is signed out too: nobody can tell which side of the replay is the thief.
+        await Assert.ThrowsAsync<UnauthorizedException>(() => _svc.RefreshAsync(second.RefreshToken));
+        Assert.True(await _revocations.IsRevokedAsync(
+            JtiOf(second.AccessToken), IssuedAtOf(second.AccessToken), Email));
+    }
+
+    [Fact]
+    public async Task RefreshReplay_InsideTheGraceWindow_IsRefusedWithoutEndingTheSession()
+    {
+        var first = await IdentityTestSession.RegisterConfirmedAsync(_svc, Email, Password, "Customer");
+        var second = (await _svc.RefreshAsync(first.RefreshToken))!;
+
+        await Assert.ThrowsAsync<UnauthorizedException>(() => _svc.RefreshAsync(first.RefreshToken));
+
+        var third = await _svc.RefreshAsync(second.RefreshToken);
+        Assert.NotNull(third);
+        Assert.Empty(_revocations.SubjectCutoffs);
+    }
+
+    [Fact]
+    public async Task RefreshReplay_OfAnUnknownToken_TouchesNoAccount()
+    {
+        var session = await IdentityTestSession.RegisterConfirmedAsync(_svc, Email, Password, "Customer");
+        _clock.Advance(TimeSpan.FromMinutes(5));
+
+        await Assert.ThrowsAsync<UnauthorizedException>(() => _svc.RefreshAsync("never-issued"));
+
+        Assert.NotNull(await _svc.RefreshAsync(session.RefreshToken));
+        Assert.Empty(_revocations.SubjectCutoffs);
+    }
+
+    [Fact]
     public async Task EmailCode_StopsWorkingAfterTheAttemptCap()
     {
         var registration = await _svc.RegisterAsync(Email, Password, "Customer");

@@ -33,6 +33,9 @@ public class IdentityService(
     private static readonly TimeSpan EmailVerificationTokenLifetime = TimeSpan.FromHours(24);
     private static readonly TimeSpan EmailVerificationCodeLifetime = TimeSpan.FromMinutes(15);
 
+    /// <summary>How long a just-rotated refresh token may be replayed before it is treated as stolen.</summary>
+    public static readonly TimeSpan RefreshReuseGrace = TimeSpan.FromSeconds(30);
+
     /// <summary>RFC 5321's limit on a forward path.</summary>
     public const int MaxEmailLength = 254;
 
@@ -472,12 +475,13 @@ public class IdentityService(
                 { "$or", NotLocked(now) }
             };
 
+            var rotated = RefreshTokenSubdocument(refreshHash, now.AddHours(24));
+            rotated.Add("previous_hash", presentedHash);
+            rotated.Add("rotated_at", now);
+
             credential = await repository.FindOneAndUpdateAsync(
                 filter,
-                new BsonDocument(
-                    "$set",
-                    new BsonDocument(
-                        "refresh_token", RefreshTokenSubdocument(refreshHash, now.AddHours(24)))));
+                new BsonDocument("$set", new BsonDocument("refresh_token", rotated)));
         }
         catch (Exception ex) when (IsMongoDown(ex))
         {
@@ -486,9 +490,11 @@ public class IdentityService(
 
         if (credential is null)
         {
+            await EndSessionOnReplayAsync(presentedHash, now);
+
             // Deliberately no account reference: there is no account to name. The token did not match
-            // an unlocked credential holding it, and the four reasons for that — unknown, expired,
-            // already used, locked — are one outcome to the caller.
+            // an unlocked credential holding it, and the five reasons for that — unknown, expired,
+            // already used, replayed, locked — are one outcome to the caller.
             _log.LogInformation("credential.rotated refused: no unlocked account holds that token");
             throw new UnauthorizedException("Refresh token is invalid or expired.");
         }
@@ -506,6 +512,42 @@ public class IdentityService(
 
         return new TokenResponse(
             CreateAccessToken(privateKeyPem, credential.Email, credential.Role), refreshOpaque);
+    }
+
+    /// <summary>
+    /// A rotated-out refresh token presented again after <see cref="RefreshReuseGrace"/> means it was copied:
+    /// the legitimate client already holds its replacement. Whoever is replaying it may be the thief or the victim,
+    /// so the only safe answer is to end the session for both — unset the live refresh token and revoke every
+    /// access token the account holds — and make the owner sign in again with their password.
+    /// </summary>
+    /// <remarks>
+    /// Inside the grace window a replay is refused without ending anything: two requests racing on the same expired
+    /// access token each try to refresh, and only one can win. That is a client bug, not a theft.
+    /// </remarks>
+    private async Task EndSessionOnReplayAsync(string presentedHash, DateTime now)
+    {
+        CredentialEntity? replayed;
+        try
+        {
+            replayed = await repository.FindOneAndUpdateAsync(
+                new BsonDocument
+                {
+                    { "refresh_token.previous_hash", presentedHash },
+                    { "refresh_token.rotated_at", new BsonDocument("$lt", now - RefreshReuseGrace) }
+                },
+                new BsonDocument("$unset", new BsonDocument("refresh_token", "")));
+        }
+        catch (Exception ex) when (IsMongoDown(ex))
+        {
+            throw new ServiceUnavailableException();
+        }
+
+        if (replayed is null)
+            return;
+
+        _log.LogWarning(
+            "credential.refresh-reuse detected for {Account}: session ended", AccountReference(replayed.Email));
+        await RevokeAllAccessTokensAsync(replayed.Email);
     }
 
     public async Task LogoutAsync(string refreshToken, string? accessToken = null)

@@ -240,7 +240,13 @@ public class InMemoryCredentialRepository : IRepository<CredentialEntity>
                         // MongoDB stores milliseconds, so a round trip through BSON truncates. Faithful
                         // to the real driver on purpose: a test asserting sub-millisecond equality
                         // should fail here too, not only against a container.
-                        Expiry = value.AsBsonDocument["expiry"].ToUniversalTime()
+                        Expiry = value.AsBsonDocument["expiry"].ToUniversalTime(),
+                        PreviousHash = value.AsBsonDocument.TryGetValue("previous_hash", out var previous)
+                            ? previous.AsString
+                            : null,
+                        RotatedAt = value.AsBsonDocument.TryGetValue("rotated_at", out var rotatedAt)
+                            ? rotatedAt.ToUniversalTime()
+                            : null
                     };
                 break;
             case "reset_token":
@@ -340,6 +346,8 @@ public class InMemoryCredentialRepository : IRepository<CredentialEntity>
             "email_verified" => Compare(e.EmailVerified, condition),
             "refresh_token.hash" => Compare(e.RefreshToken?.Hash, condition),
             "refresh_token.expiry" => Compare(e.RefreshToken?.Expiry, condition),
+            "refresh_token.previous_hash" => Compare(e.RefreshToken?.PreviousHash, condition),
+            "refresh_token.rotated_at" => Compare(e.RefreshToken?.RotatedAt, condition),
             "reset_token.hash" => Compare(e.ResetToken?.Hash, condition),
             "reset_token.expiry" => Compare(e.ResetToken?.Expiry, condition),
             "email_verification_token.hash" => Compare(e.EmailVerificationToken?.Hash, condition),

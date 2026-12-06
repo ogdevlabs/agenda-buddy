@@ -343,6 +343,81 @@ public class JwtDelegatingHandlerTests
         Assert.Equal(HttpStatusCode.BadGateway, response.StatusCode);
     }
 
+    [Fact]
+    public async Task ConcurrentRequestsOnOneExpiredToken_RefreshExactlyOnce_AndAllSucceed()
+    {
+        var storage = new DictionaryStorage();
+        await storage.SetAsync(JwtDelegatingHandler.JwtKey, "expired");
+        await storage.SetAsync(JwtDelegatingHandler.RefreshTokenKey, "refresh-1");
+
+        var refresh = new CountingRefreshHandler();
+        var factory = new Mock<IHttpClientFactory>();
+        factory.Setup(f => f.CreateClient("AgendaBuddyApiNoAuth"))
+            .Returns(() => new HttpClient(refresh, disposeHandler: false) { BaseAddress = new Uri("https://localhost/") });
+
+        var handler = new JwtDelegatingHandler(storage, factory.Object) { InnerHandler = new AcceptsOnlyFreshToken() };
+        var invoker = new HttpMessageInvoker(handler);
+
+        var responses = await Task.WhenAll(Enumerable.Range(0, 5).Select(_ => invoker.SendAsync(
+            new HttpRequestMessage(HttpMethod.Get, "https://localhost/api/protected"), CancellationToken.None)));
+
+        Assert.All(responses, response => Assert.Equal(HttpStatusCode.OK, response.StatusCode));
+        Assert.Equal(1, refresh.Calls);
+        Assert.Equal("refresh-2", await storage.GetAsync(JwtDelegatingHandler.RefreshTokenKey));
+    }
+
+    private sealed class DictionaryStorage : ISecureStorageService
+    {
+        private readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> _values = new();
+
+        public Task<string?> GetAsync(string key) =>
+            Task.FromResult(_values.TryGetValue(key, out var value) ? value : null);
+
+        public Task SetAsync(string key, string value)
+        {
+            _values[key] = value;
+            return Task.CompletedTask;
+        }
+
+        public void Remove(string key) => _values.TryRemove(key, out _);
+    }
+
+    private sealed class AcceptsOnlyFreshToken : HttpMessageHandler
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            // Let every request read the expired token and fail before any refresh completes.
+            await Task.Delay(20, cancellationToken);
+            return new HttpResponseMessage(request.Headers.Authorization?.Parameter == "fresh"
+                ? HttpStatusCode.OK
+                : HttpStatusCode.Unauthorized);
+        }
+    }
+
+    private sealed class CountingRefreshHandler : HttpMessageHandler
+    {
+        private int _calls;
+
+        public int Calls => _calls;
+
+        protected override async Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var call = Interlocked.Increment(ref _calls);
+            await Task.Delay(20, cancellationToken);
+
+            // A refresh token is single-use: only the first spend of refresh-1 succeeds.
+            return call == 1
+                ? new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(
+                        """{"accessToken":"fresh","refreshToken":"refresh-2"}""", Encoding.UTF8, "application/json")
+                }
+                : new HttpResponseMessage(HttpStatusCode.Unauthorized);
+        }
+    }
+
     // -----------------------------------------------------------------------
     private sealed class FakeInnerHandler : HttpMessageHandler
     {
