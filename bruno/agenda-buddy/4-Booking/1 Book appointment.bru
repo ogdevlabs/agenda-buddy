@@ -12,13 +12,17 @@ body:json {
     "emailProvider": "{{providerEmail}}",
     "emailCustomer": "{{customerEmail}}",
     "start": "2026-09-01T10:00:00Z",
-    "end": "2026-09-01T11:00:00Z",
-    "appointmentDescription": "Local test appointment"
+    "end": "2026-09-01T11:00:00Z"
   }
 }
 docs {
-  Guarded with `AssertOwnerAny(emailProvider, emailCustomer)` — **either** party may act on the
-  appointment, so you can run this logged in as the provider or the customer. A third party gets `403`.
+  Run as the **customer** (Customer role, `emailCustomer` is you) or as the **provider** booking a client
+  onto their own calendar (Provider role, `emailProvider` is you). The role must match the side of the
+  appointment you are on — anything else gets `403`.
+
+  ⚠️ **Only who, when and `serviceName` are read.** The server generates the identifier, stores the
+  appointment as `Requested`, never as a day off, and prices it only from the provider's named service.
+  Any `identifier`, `appointmentStatus`, `dayOff`, payment or reschedule field in the body is ignored.
 
   ⚠️ Validation runs before the guard, so an invalid body returns `400` and never reaches it.
 }

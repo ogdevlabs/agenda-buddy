@@ -9,12 +9,16 @@ delete {
 }
 body:json {
   {
+    "identifier": "{{appointmentIdentifier}}",
     "emailProvider": "{{providerEmail}}",
-    "emailCustomer": "{{customerEmail}}",
-    "start": "2026-09-01T10:00:00Z",
-    "end": "2026-09-01T11:00:00Z"
+    "emailCustomer": "{{customerEmail}}"
   }
 }
 docs {
   A `DELETE` **with a request body** — unusual, but that is how the route is defined. Trailing slash again.
+
+  Only `identifier` is acted on. Authorisation is against the **stored** appointment: either party may
+  cancel, anyone else gets `403` (an unknown identifier answers the same). Which rule applies — the
+  customer's 24-hour notice or the provider's any-notice cancel — comes from your token compared with
+  the stored record, never from the body's emails.
 }

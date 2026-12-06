@@ -5,6 +5,19 @@ namespace AgendaBuddy.Services.Api.Modules;
 
 public class ServicesModule : ICarterModule
 {
+    /// <summary>
+    /// The most services one write may carry. Every entry is validated, stored and re-read on each profile load,
+    /// so an unbounded body is a cheap way to make one provider's document — and every read of it — expensive.
+    /// </summary>
+    public const int MaxServicesPerRequest = 50;
+
+    private const string ProviderRole = "Provider";
+
+    private static readonly Dictionary<string, string[]> TooManyServices = new()
+    {
+        { "serviceEntities", [$"At most {MaxServicesPerRequest} services may be sent at once."] }
+    };
+
     public void AddRoutes(IEndpointRouteBuilder app)
     {
         var services = app.MapGroup("api/v1/services")
@@ -49,11 +62,15 @@ public class ServicesModule : ICarterModule
                 IDistributedCache cache,
                 CancellationToken cancellationToken) =>
             {
+                if (serviceEntities is { Count: > MaxServicesPerRequest })
+                    return TypedResults.ValidationProblem(TooManyServices);
+
                 if (!MiniValidator.TryValidate(serviceEntities, out var errors))
                     return TypedResults.ValidationProblem(errors);
 
                 // No local try/catch: AgendaBuddyExceptionHandler maps ForbiddenException to 403 centrally.
                 OwnershipGuard.AssertOwner(user, email);
+                OwnershipGuard.AssertRole(user, ProviderRole);
 
                 var result = await mediator.Send(new AddServicesToProviderCommand
                 {
@@ -84,11 +101,15 @@ public class ServicesModule : ICarterModule
                 IDistributedCache cache,
                 CancellationToken cancellationToken) =>
             {
+                if (serviceEntities is { Count: > MaxServicesPerRequest })
+                    return TypedResults.ValidationProblem(TooManyServices);
+
                 if (!MiniValidator.TryValidate(serviceEntities, out var errors))
                     return TypedResults.ValidationProblem(errors);
 
                 // No local try/catch: AgendaBuddyExceptionHandler maps ForbiddenException to 403 centrally.
                 OwnershipGuard.AssertOwner(user, email);
+                OwnershipGuard.AssertRole(user, ProviderRole);
 
                 var result = await mediator.Send(new UpdateServicesFromProviderCommand
                 {

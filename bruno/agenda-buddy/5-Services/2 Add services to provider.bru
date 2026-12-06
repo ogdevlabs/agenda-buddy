@@ -19,7 +19,8 @@ body:json {
   ]
 }
 docs {
-  Ownership-guarded. Body is a **JSON array** of services, not a single object.
+  Ownership-guarded and Provider-role only. Body is a **JSON array** of services, not a single object,
+  of at most 50 entries — a longer array is `400`.
 
   `professionName` is required and must be one of the provider's own Professions
   (`PUT /api/v1/professions/providers/{email}`) — the handler rejects a service naming no

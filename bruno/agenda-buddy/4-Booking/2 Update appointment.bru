@@ -9,13 +9,20 @@ put {
 }
 body:json {
   {
+    "identifier": "{{appointmentIdentifier}}",
     "emailProvider": "{{providerEmail}}",
     "emailCustomer": "{{customerEmail}}",
     "start": "2026-09-01T14:00:00Z",
-    "end": "2026-09-01T15:00:00Z",
-    "appointmentStatus": "Confirmed"
+    "end": "2026-09-01T15:00:00Z"
   }
 }
 docs {
   ⚠️ Note the **trailing slash** — the route is mapped as `/appointments/`, not `/appointments`.
+
+  Run as the **provider** of the stored appointment. Authorisation is against the stored record — the
+  body's participant emails are not consulted — and anyone else, including the customer, gets `403` (an
+  unknown identifier answers the same). A customer asks for a new time through `reschedule-request`.
+
+  The new window must be in the future, inside the provider's working hours and clear of their other
+  appointments, otherwise `400`. Status is never read from the body.
 }

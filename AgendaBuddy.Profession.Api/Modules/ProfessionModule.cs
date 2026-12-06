@@ -4,6 +4,14 @@ namespace AgendaBuddy.Profession.Api.Modules;
 
 public class ProfessionModule : ICarterModule
 {
+    /// <summary>
+    /// The most profession names one write may carry. The catalogue is seeded and small, so a longer list is
+    /// never a real selection — only a way to make each name's lookup the caller's to multiply.
+    /// </summary>
+    public const int MaxProfessionsPerRequest = 50;
+
+    private const string ProviderRole = "Provider";
+
     public void AddRoutes(IEndpointRouteBuilder app)
     {
         var professions = app.MapGroup("api/v1/professions")
@@ -90,7 +98,17 @@ public class ProfessionModule : ICarterModule
                             { "professionNames", ["At least one profession name is required."] }
                         });
 
+                    if (professionNames.Count > MaxProfessionsPerRequest)
+                        return TypedResults.ValidationProblem(new Dictionary<string, string[]>
+                        {
+                            {
+                                "professionNames",
+                                [$"At most {MaxProfessionsPerRequest} profession names may be sent at once."]
+                            }
+                        });
+
                     OwnershipGuard.AssertOwner(user, email);
+                    OwnershipGuard.AssertRole(user, ProviderRole);
 
                     var result = await mediator.Send(new AddProfessionsToProviderCommand
                     {

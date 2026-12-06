@@ -115,17 +115,18 @@ public class PaymentsAndStatusTest(ServiceHostFixture<BookingAnchor> host, Crypt
         // The forgery this guards against: UpdateAppointmentCommandHandler used to copy whatever
         // status arrived in the body, so a customer could mark a brand-new appointment Completed — a claim
         // that work was delivered — and the guards on AppointmentEntity never ran.
-        using var service = await StartWithAnAppointmentAsync();
+        var start = NextBookableStart();
+        using var service = await StartWithAnAppointmentAsync(startUtc: start);
 
         var response = await service.Client.SendAsync(Authorised(
-            HttpMethod.Put, "api/v1/booking/appointments/", Customer, TokenFactory.CustomerRole,
+            HttpMethod.Put, "api/v1/booking/appointments/", Provider, TokenFactory.ProviderRole,
             new
             {
                 identifier = Appointment,
                 emailProvider = Provider,
                 emailCustomer = Customer,
-                start = "2026-09-01T10:00:00Z",
-                end = "2026-09-01T12:00:00Z",
+                start,
+                end = start.AddHours(2),
                 // The INTEGER form, because that is what this API actually binds: no JsonStringEnumConverter
                 // is registered, so `"Completed"` would fail model binding with a bare 400 and this test would
                 // pass for the wrong reason — proving nothing about whether the status was ignored.
@@ -149,7 +150,7 @@ public class PaymentsAndStatusTest(ServiceHostFixture<BookingAnchor> host, Crypt
 
         // And the fields the caller DOES own were applied, so this is "status is ignored", not "the whole
         // request is ignored".
-        Assert.Equal(new DateTime(2026, 9, 1, 12, 0, 0, DateTimeKind.Utc), stored.End);
+        Assert.Equal(start.AddHours(2), stored.End);
     }
 
     [Fact]
@@ -218,7 +219,8 @@ public class PaymentsAndStatusTest(ServiceHostFixture<BookingAnchor> host, Crypt
             HttpMethod.Post, $"api/v1/booking/appointments/{Appointment}/status",
             Stranger, TokenFactory.ProviderRole, new { status = "Booked" }));
 
-        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        // 404, the same answer as an unknown identifier, so the route cannot confirm the appointment exists.
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
         Assert.Equal(AppointmentStatus.Requested, (await StoredAsync(service)).AppointmentStatus);
     }
 
