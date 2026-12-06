@@ -4,6 +4,45 @@ All notable changes to this project are documented in this file, in [Keep a Chan
 
 ## [Unreleased]
 
+## [0.27.0] - 2026-12-05
+
+### Security
+
+- Booking cancel and update are authorised against the stored appointment. Previously any signed-in user could
+  cancel or move anyone's appointment by naming themselves in the request body.
+- Booking create ignores client-supplied status, price, day-off flag and identifier; the price comes only from the
+  provider's own service list.
+- A customer's profile is readable only by its owner, or in a limited form by providers they have booked or
+  subscribed to; anyone else gets 404. The customer list shows a provider only their own clients.
+- Profile create and update for customers and providers store only the fields a user may set. Stripe payout
+  flags, consent times, email and relationships can no longer be forged.
+- Rate limits work per client in the cloud. Before this, every request appeared to come from the Gateway, so one
+  client could lock every user out of login. HSTS is now sent too.
+- Logout verifies the access token before revoking it. Password reset and account deletion end the account's
+  sessions on every device. Email codes stop after 5 wrong attempts. A replayed refresh token ends the session.
+- `/register` answers the same way for new and existing addresses, so it no longer reveals who has an account.
+- Passwords over 72 bytes are refused instead of silently truncated; email and device-token sizes are capped.
+- The Gateway sends security headers on every response, limits request bodies to 1 MB (media uploads excepted),
+  and no longer echoes the request path.
+- Calendar feed, showcase QR and Stripe return links are built on the configured https Gateway address, never on
+  the request's `Host` header.
+- Aspire hosting packages upgraded to 13.6.5 for GHSA-4g86-54fm-h9h8 (critical) and GHSA-f7vh-h5g3-7jrh (high).
+- Third-party GitHub Actions are pinned to commit SHAs, and workflow inputs no longer reach shell steps directly.
+
+### Changed
+
+- Emails are stored and looked up in lower case everywhere; account erasure finds any casing. Existing mixed-case
+  rows need the backfill in `docs/security/email-normalisation-backfill.md`.
+- Only an appointment's provider can move it directly; customers use the reschedule request.
+- Messages: inbox and thread reads return at most 200; sending is limited to 30 a minute.
+- Phone calendar sync matches the Calendar Settings look and feel (#183).
+
+### Fixed
+
+- The app refreshes its session one request at a time, so simultaneous requests no longer sign the user out.
+- Scan code in More is shown to customers only (#184).
+- iOS CI builds select the pinned .NET 10 SDK (#182, and again for the runner's new .NET 11 SDK).
+
 ## [0.26.0] - 2026-10-01
 
 ### Added
@@ -580,7 +619,10 @@ All notable changes to this project are documented in this file, in [Keep a Chan
 - A `null` `EmailProvider` on `POST /appointments` passes both Validot and the ownership guard, then throws downstream during provider lookup, surfacing as an unhandled 500 rather than a 400 — `agenda-buddy-cy2`.
 - Mapster is approved (ADR-049) for this line of work but has zero call sites yet.
 
-[Unreleased]: https://github.com/ogdevlabs/agenda-buddy/compare/v0.24.0...HEAD
+[Unreleased]: https://github.com/ogdevlabs/agenda-buddy/compare/v0.27.0...HEAD
+[0.27.0]: https://github.com/ogdevlabs/agenda-buddy/compare/v0.26.0...v0.27.0
+[0.26.0]: https://github.com/ogdevlabs/agenda-buddy/compare/v0.25.0...v0.26.0
+[0.25.0]: https://github.com/ogdevlabs/agenda-buddy/compare/v0.24.0...v0.25.0
 [0.24.0]: https://github.com/ogdevlabs/agenda-buddy/compare/v0.23.0...v0.24.0
 [0.23.0]: https://github.com/ogdevlabs/agenda-buddy/compare/v0.22.2...v0.23.0
 [0.22.2]: https://github.com/ogdevlabs/agenda-buddy/compare/v0.22.1...v0.22.2
