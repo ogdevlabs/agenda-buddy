@@ -158,6 +158,35 @@ public class IdentityHardeningTest : IDisposable
     }
 
     [Fact]
+    public async Task Register_ForAnExistingAddress_EmailsTheOwnerInsteadOfAConfirmation()
+    {
+        await IdentityTestSession.ConfirmRegistrationAsync(_svc, Email, Password, "Customer");
+
+        await _svc.RegisterAsync(Email, "another-password", "Provider");
+
+        Assert.Contains("already have", _mail.LastBody, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("confirm-email?token=", _mail.LastBody);
+        var stored = await _repo.FindOneAsync(new MongoDB.Bson.BsonDocument("email", Email));
+        Assert.Equal("Customer", stored!.Role);
+    }
+
+    [Fact]
+    public async Task Register_ForAnUnconfirmedAddress_LeavesTheSquattersPendingTokenUntouchedForTheOwnerToReset()
+    {
+        var squatter = await _svc.RegisterAsync(Email, "squatters-password", "Provider");
+
+        await _svc.RegisterAsync(Email, "owners-password", "Customer");
+
+        // The owner recovers the address through their inbox: the reset proves control of it and confirms it.
+        var resetToken = await _svc.RequestPasswordResetAsync(Email);
+        await _svc.ConfirmPasswordResetAsync(Email, resetToken!, "owners-new-password");
+
+        Assert.NotNull(await _svc.LoginAsync(Email, "owners-new-password"));
+        await Assert.ThrowsAsync<UnauthorizedException>(() => _svc.LoginAsync(Email, "squatters-password"));
+        await Assert.ThrowsAsync<UnauthorizedException>(() => _svc.ConfirmEmailAsync(squatter.EmailVerificationToken));
+    }
+
+    [Fact]
     public async Task EmailCode_StopsWorkingAfterTheAttemptCap()
     {
         var registration = await _svc.RegisterAsync(Email, Password, "Customer");

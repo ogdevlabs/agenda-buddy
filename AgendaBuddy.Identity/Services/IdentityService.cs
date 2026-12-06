@@ -88,10 +88,21 @@ public class IdentityService(
             throw new ServiceUnavailableException();
         }
 
-        if (existing is not null)
-            throw new ConflictException("An account with this email already exists.");
-
         var hash = BCrypt.Net.BCrypt.HashPassword(password, workFactor: 12);
+
+        if (existing is not null)
+        {
+            // Answered exactly like a new registration — same status, same BCrypt cost, one email — so the route
+            // cannot be used to test which addresses have accounts. The owner is told by email instead, and nothing
+            // is written: the existing credential, its password and any pending confirmation stay as they were. An
+            // owner whose address was squatted by an unconfirmed registration recovers it with a password reset,
+            // which also confirms the address.
+            _log.LogInformation("credential.register-existing for {Account}: owner notified", AccountReference(email));
+            await SendAccountExistsEmailAsync(email);
+            return new RegistrationResponse(
+                Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)), CreateEmailVerificationCode());
+        }
+
         var (verificationOpaque, verificationHash) = CreateRefreshToken();
         var verificationCode = CreateEmailVerificationCode();
         var verificationExpiry = clock.UtcNow.Add(EmailVerificationTokenLifetime);
@@ -776,13 +787,17 @@ public class IdentityService(
                         "$set", new BsonDocument
                         {
                             { "password_hash", newHash },
-                            { "must_reset_password", false }
+                            { "must_reset_password", false },
+                            // The reset token only ever reaches the address's inbox, so redeeming it proves
+                            // control of the address — the same proof email confirmation asks for.
+                            { "email_verified", true }
                         }
                     },
                     {
                         "$unset", new BsonDocument
                         {
-                            { "reset_token", "" }, { "refresh_token", "" }, { "lock_until", "" }
+                            { "reset_token", "" }, { "refresh_token", "" }, { "lock_until", "" },
+                            { "email_verification_token", "" }
                         }
                     }
                 });
@@ -1041,6 +1056,29 @@ public class IdentityService(
     }
 
     private sealed record EmailContent(string Text, string Html);
+
+    /// <summary>
+    /// Sent instead of a confirmation when somebody registers an address that already has an account. States no
+    /// more than the owner already knows, and points at the two things they might have meant to do.
+    /// </summary>
+    private async Task SendAccountExistsEmailAsync(string email)
+    {
+        if (emailSender is null) return;
+
+        const string text =
+            "Someone tried to create an AgendaMe account with this email address, but you already have one.\n\n"
+            + "If it was you, sign in instead -- or reset your password from the sign-in screen if you have forgotten "
+            + "it. If it wasn't you, ignore this message: nothing about your account has changed.\n\n"
+            + "Alguien intentó crear una cuenta de AgendaMe con este correo, pero ya tienes una. Si fuiste tú, inicia "
+            + "sesión o restablece tu contraseña. Si no fuiste tú, ignora este mensaje: tu cuenta no ha cambiado.";
+        var html = "<p>" + System.Net.WebUtility.HtmlEncode(text).Replace("\n\n", "</p><p>") + "</p>";
+
+        await emailSender.SendAsync(
+            email,
+            "You already have an AgendaMe account / Ya tienes una cuenta de AgendaMe",
+            text,
+            html);
+    }
 
     /// <summary>
     /// Reset message. Deliberately does not state whether the address had an account -- the route answers

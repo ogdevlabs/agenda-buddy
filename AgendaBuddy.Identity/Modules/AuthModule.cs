@@ -40,7 +40,6 @@ public class AuthModule : ICarterModule
                 return Results.Accepted(value: new { status = "pending_verification" });
             }
             catch (AuthValidationException ex) { return Results.BadRequest(new { error = "validation_error", message = ex.Message }); }
-            catch (ConflictException ex) { return Results.Conflict(new { error = "conflict", message = ex.Message }); }
             catch (ServiceUnavailableException ex) { return Results.Problem(detail: ex.Message, statusCode: 503, title: "service_unavailable"); }
         }).WithName("Register");
 

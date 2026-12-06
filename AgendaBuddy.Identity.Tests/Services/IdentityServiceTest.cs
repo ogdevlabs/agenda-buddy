@@ -70,11 +70,16 @@ public class IdentityServiceTest : IDisposable
     }
 
     [Fact]
-    public async Task Register_DuplicateEmail_ThrowsConflictException()
+    public async Task Register_DuplicateEmail_IsAnsweredLikeANewOneAndChangesNothing()
     {
-        await _svc.RegisterAsync("dup@example.com", "password123", "Provider");
-        await Assert.ThrowsAsync<ConflictException>(() =>
-            _svc.RegisterAsync("dup@example.com", "password456", "Customer"));
+        await IdentityTestSession.ConfirmRegistrationAsync(_svc, "dup@example.com", "password123", "Provider");
+
+        var second = await _svc.RegisterAsync("dup@example.com", "password456", "Customer");
+
+        Assert.NotNull(second);
+        Assert.NotNull(await _svc.LoginAsync("dup@example.com", "password123"));
+        await Assert.ThrowsAsync<UnauthorizedException>(() => _svc.LoginAsync("dup@example.com", "password456"));
+        await Assert.ThrowsAsync<UnauthorizedException>(() => _svc.ConfirmEmailAsync(second.EmailVerificationToken));
     }
 
     [Fact]

@@ -17,14 +17,11 @@ body:json {
 }
 script:post-response {
   // Register returns a token pair too, so you can go straight from here to any service.
-  if (res.getStatus() === 201) {
-    bru.setEnvVar("accessToken", res.getBody().accessToken);
-    bru.setEnvVar("refreshToken", res.getBody().refreshToken);
-  }
 }
 tests {
-  test("201, or 400 if this email already exists", function () {
-    expect([201, 400]).to.include(res.getStatus());
+  test("202 pending_verification, whether or not the address already has an account", function () {
+    expect(res.getStatus()).to.equal(202);
+    expect(res.getBody().status).to.equal("pending_verification");
   });
 }
 docs {
@@ -37,5 +34,12 @@ docs {
   `role` must be `Provider` or `Customer` — there is no admin role, which is why
   `POST /api/v1/professions` was **deleted** rather than role-gated (ADR-025).
 
-  Password must be at least 8 characters.
+  Password must be 8 characters to 72 bytes (BCrypt's limit — longer is refused, never truncated); email at most
+  254 characters.
+
+  **Always `202 {"status":"pending_verification"}`**, including for an address that already has an account, so the
+  route cannot be used to test which addresses are registered. A new address gets a confirmation email (link + code;
+  confirm with `9 Confirm email`, then `2 Login`). An existing one gets a "you already have an account" email and
+  nothing is written. An address squatted by an unconfirmed registration is recovered with a password reset, which
+  also confirms it.
 }
