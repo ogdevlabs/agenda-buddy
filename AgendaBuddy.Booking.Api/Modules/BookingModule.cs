@@ -1,7 +1,14 @@
+using AgendaBuddy.ServiceDefaults;
 namespace AgendaBuddy.Booking.Api.Modules;
 
 public class BookingModule : ICarterModule
 {
+    /// <summary>
+    /// The public origin Stripe redirects back to after hosted payment setup — the Gateway, injected by the AppHost.
+    /// Never the request's own <c>Host</c> outside a local run: behind the Gateway that is an internal address.
+    /// </summary>
+    public const string PaymentsBaseUrlKey = "Payments:PublicBaseUrl";
+
     public void AddRoutes(IEndpointRouteBuilder app)
     {
         var booking = app.MapGroup("api/v1/booking")
@@ -148,7 +155,8 @@ public class BookingModule : ICarterModule
             .RequireAuthorization();
 
         booking.MapPost("/payments/customer/setup",
-            async (ClaimsPrincipal user, HttpRequest request, PaymentAccountService paymentAccounts) =>
+            async (ClaimsPrincipal user, HttpRequest request, PaymentAccountService paymentAccounts,
+                IConfiguration configuration, IHostEnvironment environment) =>
                 {
                     try { OwnershipGuard.AssertRole(user, CustomerRole); }
                     catch (ForbiddenException) { return Results.Forbid(); }
@@ -156,7 +164,14 @@ public class BookingModule : ICarterModule
                     var email = OwnershipGuard.ResolveCallerEmail(user);
                     if (email is null) return Results.Forbid();
 
-                    var publicOrigin = $"{request.Scheme}://{request.Host}";
+                    var publicOrigin = PublicBaseUrl.Resolve(configuration, environment, request, PaymentsBaseUrlKey);
+                    if (publicOrigin is null)
+                    {
+                        return Results.Problem(
+                            detail: "Payment setup is not configured on this server.",
+                            statusCode: StatusCodes.Status503ServiceUnavailable,
+                            title: "payment_setup_unavailable");
+                    }
                     var successUrl = $"{publicOrigin}/api/v1/payments/customer/return"
                         + "?session_id={CHECKOUT_SESSION_ID}";
                     var cancelUrl = $"{publicOrigin}/api/v1/payments/customer/cancel";
@@ -192,7 +207,8 @@ public class BookingModule : ICarterModule
             .RequireAuthorization();
 
         booking.MapPost("/payments/provider/onboarding",
-            async (ClaimsPrincipal user, HttpRequest request, PaymentAccountService paymentAccounts) =>
+            async (ClaimsPrincipal user, HttpRequest request, PaymentAccountService paymentAccounts,
+                IConfiguration configuration, IHostEnvironment environment) =>
                 {
                     try { OwnershipGuard.AssertRole(user, ProviderRole); }
                     catch (ForbiddenException) { return Results.Forbid(); }
@@ -200,7 +216,14 @@ public class BookingModule : ICarterModule
                     var email = OwnershipGuard.ResolveCallerEmail(user);
                     if (email is null) return Results.Forbid();
 
-                    var publicOrigin = $"{request.Scheme}://{request.Host}";
+                    var publicOrigin = PublicBaseUrl.Resolve(configuration, environment, request, PaymentsBaseUrlKey);
+                    if (publicOrigin is null)
+                    {
+                        return Results.Problem(
+                            detail: "Payment setup is not configured on this server.",
+                            statusCode: StatusCodes.Status503ServiceUnavailable,
+                            title: "payment_setup_unavailable");
+                    }
                     var returnUrl = $"{publicOrigin}/api/v1/payments/provider/return";
                     var refreshUrl = $"{publicOrigin}/api/v1/payments/provider/refresh";
                     try

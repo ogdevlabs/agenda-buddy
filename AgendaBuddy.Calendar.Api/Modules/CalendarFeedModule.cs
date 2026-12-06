@@ -1,3 +1,4 @@
+using AgendaBuddy.ServiceDefaults;
 using AgendaBuddy.Library.Calendar;
 using AgendaBuddy.Library.Tools;
 
@@ -118,22 +119,8 @@ public class CalendarFeedModule : ICarterModule
     /// the same reason a deployed base must be <c>https</c> — the URL is a bearer credential and is fetched by
     /// servers that will follow it over plain HTTP.
     /// </remarks>
-    public static string? FeedBaseUrl(IConfiguration configuration, IHostEnvironment environment, HttpRequest request)
-    {
-        var local = SecurityFlags.IsLocalRun(configuration, environment);
-        var configured = configuration[BaseUrlKey];
-
-        if (string.IsNullOrWhiteSpace(configured))
-            return local ? $"{request.Scheme}://{request.Host}" : null;
-
-        if (!Uri.TryCreate(configured.Trim(), UriKind.Absolute, out var uri)
-            || (uri.Scheme != Uri.UriSchemeHttps && !(local && uri.Scheme == Uri.UriSchemeHttp)))
-        {
-            return null;
-        }
-
-        return uri.GetLeftPart(UriPartial.Path).TrimEnd('/');
-    }
+    public static string? FeedBaseUrl(IConfiguration configuration, IHostEnvironment environment, HttpRequest request) =>
+        PublicBaseUrl.Resolve(configuration, environment, request, BaseUrlKey);
 
     private static string CallerEmail(ClaimsPrincipal user) =>
         OwnershipGuard.ResolveCallerEmail(user) ?? throw new ForbiddenException();

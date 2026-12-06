@@ -398,6 +398,15 @@ public class AppHostWiringTest
     }
 
     [Fact]
+    public async Task ACloudStripeReturnBaseIsHttps()
+    {
+        var variables = await PublishEnvironmentOf(BuildModel(DeploymentTarget.Cloud), "booking");
+
+        var expression = Assert.IsType<ReferenceExpression>(variables["Payments__PublicBaseUrl"]);
+        Assert.StartsWith("https://", expression.Format, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task ACloudShowcaseQrBaseIsHttps()
     {
         var variables = await PublishEnvironmentOf(BuildModel(DeploymentTarget.Cloud), "provider");

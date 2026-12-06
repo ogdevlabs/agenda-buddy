@@ -232,22 +232,24 @@ internal static class AppHostWiring
             gateway.WithEnvironment("Security__ForwardedHeaders__Enabled", "true");
         }
 
-        // Both URLs are handed to something outside the app — a QR printed for phone cameras, a calendar
-        // subscription fetched by Apple's and Google's servers — and the Gateway is the only address either can
+        // These URLs are handed to something outside the app — a QR printed for phone cameras, a calendar
+        // subscription fetched by Apple's and Google's servers, Stripe's post-checkout redirect — and the Gateway is the only address either can
         // reach, so each is told the Gateway's own endpoint rather than deriving one from a request header. In the
         // cloud the endpoint's own URL carries its http scheme while the ingress serves TLS; the feed URL is a bearer
-        // credential and a QR is long-lived, so both are stated as https rather than relying on the ingress redirect.
+        // credential and a QR is long-lived, so all are stated as https rather than relying on the ingress redirect.
         var gatewayEndpoint = gateway.GetEndpoint("http");
         if (deployTarget == DeploymentTarget.Cloud)
         {
             var httpsGateway = ReferenceExpression.Create($"https://{gatewayEndpoint.Property(EndpointProperty.Host)}");
             calendar.WithEnvironment("CalendarFeed__BaseUrl", httpsGateway);
             provider.WithEnvironment("Showcase__Go__BaseUrl", httpsGateway);
+            booking.WithEnvironment("Payments__PublicBaseUrl", httpsGateway);
         }
         else
         {
             calendar.WithEnvironment("CalendarFeed__BaseUrl", gatewayEndpoint);
             provider.WithEnvironment("Showcase__Go__BaseUrl", gatewayEndpoint);
+            booking.WithEnvironment("Payments__PublicBaseUrl", gatewayEndpoint);
         }
 
         return builder;
