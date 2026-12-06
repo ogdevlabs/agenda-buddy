@@ -232,23 +232,22 @@ internal static class AppHostWiring
             gateway.WithEnvironment("Security__ForwardedHeaders__Enabled", "true");
         }
 
-        // A showcase QR encodes an absolute /go URL, and the Gateway is the only address a phone camera can
-        // reach, so Provider is told the Gateway's own endpoint rather than deriving one from a request header.
-        provider.WithEnvironment("Showcase__Go__BaseUrl", gateway.GetEndpoint("http"));
-
-        // A calendar subscription URL is fetched by Apple's and Google's servers, which can reach only the Gateway.
-        // In the cloud the endpoint's own URL carries its http scheme while the ingress serves TLS, and the feed URL
-        // is a bearer credential, so it is stated as https rather than relying on the ingress redirect.
+        // Both URLs are handed to something outside the app — a QR printed for phone cameras, a calendar
+        // subscription fetched by Apple's and Google's servers — and the Gateway is the only address either can
+        // reach, so each is told the Gateway's own endpoint rather than deriving one from a request header. In the
+        // cloud the endpoint's own URL carries its http scheme while the ingress serves TLS; the feed URL is a bearer
+        // credential and a QR is long-lived, so both are stated as https rather than relying on the ingress redirect.
         var gatewayEndpoint = gateway.GetEndpoint("http");
         if (deployTarget == DeploymentTarget.Cloud)
         {
-            calendar.WithEnvironment(
-                "CalendarFeed__BaseUrl",
-                ReferenceExpression.Create($"https://{gatewayEndpoint.Property(EndpointProperty.Host)}"));
+            var httpsGateway = ReferenceExpression.Create($"https://{gatewayEndpoint.Property(EndpointProperty.Host)}");
+            calendar.WithEnvironment("CalendarFeed__BaseUrl", httpsGateway);
+            provider.WithEnvironment("Showcase__Go__BaseUrl", httpsGateway);
         }
         else
         {
             calendar.WithEnvironment("CalendarFeed__BaseUrl", gatewayEndpoint);
+            provider.WithEnvironment("Showcase__Go__BaseUrl", gatewayEndpoint);
         }
 
         return builder;

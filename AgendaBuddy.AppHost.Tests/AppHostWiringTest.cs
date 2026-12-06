@@ -397,6 +397,15 @@ public class AppHostWiringTest
         Assert.StartsWith("https://", expression.Format, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task ACloudShowcaseQrBaseIsHttps()
+    {
+        var variables = await PublishEnvironmentOf(BuildModel(DeploymentTarget.Cloud), "provider");
+
+        var expression = Assert.IsType<ReferenceExpression>(variables["Showcase__Go__BaseUrl"]);
+        Assert.StartsWith("https://", expression.Format, StringComparison.Ordinal);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
