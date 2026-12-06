@@ -52,6 +52,15 @@ Severity is stated for a deployed environment. **Fixed** means the fix shipped w
 | L9 | Non-JPEG uploads decoded at full size (a 40 MP PNG is about 160 MB RGBA). | PNG/WebP over 16 MP are refused from the header, before decoding. | `ImagePipeline` tests |
 | L10 | The legacy Compose file published MongoDB (no auth) and Kafka on all interfaces. | Bound to `127.0.0.1`. | `DockerAndComposeHygieneTest` |
 
+### Resolved in the same PR as follow-ups
+
+| Finding | Remediation | Guarded by |
+|---|---|---|
+| **`/register` answered 409 for an existing address** (enumeration, and that path skipped BCrypt). | Always `202 pending_verification` at the same BCrypt cost. The existing owner gets an "already have an account" email and nothing is written. Password reset now also confirms the address, which is how an owner recovers one squatted by an unconfirmed registration. | `IdentityHardeningTest.Register_*`, `IdentityServiceTest` |
+| **No refresh-token reuse detection.** | Rotation records the replaced hash. A rotated-out token presented again more than 30 s later ends the session and revokes every access token for the account. The client now serialises refreshes, so concurrent 401s no longer each spend the single-use token and sign the user out. | `IdentityHardeningTest.RefreshReplay_*`, `JwtDelegatingHandlerTests.ConcurrentRequests*` |
+| **Stripe return URLs were built from `request.Host`.** | Built on `Payments:PublicBaseUrl` (the Gateway, https in the cloud); 503 when unset outside a local run. | `PaymentsAndStatusTest.PaymentSetup_WithoutAnHttpsPublicBase_*`, `AppHostWiringTest` |
+| **Aspire 13.5.3: GHSA-4g86-54fm-h9h8 (critical) and GHSA-f7vh-h5g3-7jrh (high).** | Bumped to 13.6.5. | `security-scan` dependency audit |
+
 ### Test-quality improvements
 
 - **`AnonymousRouteSurfaceTest`.** No service sets a fallback authorization policy, so a route that forgets `RequireAuthorization()` ships public with nothing failing. This test reads every service's live endpoint table and fails on any anonymous route not declared in its allowlist.
@@ -63,11 +72,8 @@ Severity is stated for a deployed environment. **Fixed** means the fix shipped w
 
 | Item | Why it is not fixed here |
 |---|---|
-| **`/register` answers 409 for an existing address** (account enumeration, and the 409 path skips BCrypt). (`agenda-buddy-zzu`) | The fix is a product decision: always answer 202 and email the existing owner. It changes the sign-up UX, so it was not made unilaterally. |
-| **No refresh-token reuse detection.** A replayed, already-rotated token gets 401, but the session family is not revoked. (`agenda-buddy-uj8`) | Needs a `previous_hash` on the credential and a decision on whether reuse ends the session. M2 already covers the account-recovery half. |
 | **A locked account answers faster than an unlocked one.** | This trade-off was deliberate (D-9): spending BCrypt on locked attempts amplifies DoS. With H7 fixed, the per-IP limiter bounds probing. |
 | **Emails are stored in the case the client sent**, while `OwnershipGuard` compares case-insensitively. (`agenda-buddy-9wy`) | This is an integrity and erasure gap rather than an exploit. It needs a migration plus a collation or unique index on both profile collections. |
-| **The deploy identity holds Contributor + User Access Administrator at subscription scope** (`infra/terraform/environment/main.tf`). (`agenda-buddy-nys`) | Changing the role assignments needs an operator. At minimum, restrict the `dev`/`staging` GitHub Environments' deployment branches to `main`; this is a GitHub setting, not in the repo. |
-| **Stripe return URLs are built from `request.Host`** (`BookingModule.cs`). (`agenda-buddy-d0y`) | Only the caller's own session is affected, but behind YARP this is an internal host. It should use a configured public base, as the feed and QR now do. |
+| **The deploy identity holds Contributor + User Access Administrator at subscription scope** (`agenda-buddy-nys`). | Needs a human: restrict the `dev` GitHub Environment to `main`, and apply a no-privileged-roles condition as an Owner. CI applying it would lock the identity out. Steps: `docs/security/deploy-identity-hardening.md`. |
 | **Booking `PUT` still writes the provider's embedded copy by whole-document replace** (ADR D-9, `agenda-buddy-2wf`). (`agenda-buddy-2wf`) | Needs a targeted positional `$set` in `ProviderService` that preserves status. |
 | **Forwarded-header behaviour is unverified against live Azure Container Apps.** (`agenda-buddy-4cb`) | On the first cloud deploy, confirm that two clients get separate login allowances and that HSTS is emitted. |
