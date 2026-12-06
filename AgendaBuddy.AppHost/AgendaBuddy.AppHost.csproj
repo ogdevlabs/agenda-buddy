@@ -12,13 +12,13 @@
     </PropertyGroup>
 
     <ItemGroup>
-        <PackageReference Include="Aspire.Hosting.AppHost" Version="13.5.3" />
-        <PackageReference Include="Aspire.Hosting.MongoDB" Version="13.5.3" />
+        <PackageReference Include="Aspire.Hosting.AppHost" Version="13.6.5" />
+        <PackageReference Include="Aspire.Hosting.MongoDB" Version="13.6.5" />
         <!-- Publish target: turns the graph into Azure Container Apps infrastructure. Used only
              when publishing (see AppHostWiring.DeploymentTarget.Cloud); a local run never touches
              it, so it costs nothing at development time. -->
-        <PackageReference Include="Aspire.Hosting.Azure.AppContainers" Version="13.5.3" />
-        <PackageReference Include="Aspire.Hosting.Azure.Storage" Version="13.5.3" />
+        <PackageReference Include="Aspire.Hosting.Azure.AppContainers" Version="13.6.5" />
+        <PackageReference Include="Aspire.Hosting.Azure.Storage" Version="13.6.5" />
     </ItemGroup>
 
     <!-- The seven API services. MobileApp is absent by construction (AC-1.5) and CI asserts it
