@@ -22,14 +22,21 @@ public class PaymentsAndStatusTest(ServiceHostFixture<BookingAnchor> host, Crypt
 
     private readonly TokenFactory _tokens = new(crypto);
 
+    private const string GatewayBase = "https://gateway.example";
+
     private async Task<ServiceHost> StartWithAnAppointmentAsync(
         AppointmentStatus status = AppointmentStatus.Requested,
-        DateTime? startUtc = null)
+        DateTime? startUtc = null,
+        string? paymentsBaseUrl = GatewayBase)
     {
-        var service = host.StartService("Production", new Dictionary<string, string>
+        var settings = new Dictionary<string, string>
         {
             [PaymentGatewayFactory.ModeConfigurationKey] = nameof(PaymentGatewayMode.Recording)
-        });
+        };
+        if (paymentsBaseUrl is not null)
+            settings[AgendaBuddy.Booking.Api.Modules.BookingModule.PaymentsBaseUrlKey] = paymentsBaseUrl;
+
+        var service = host.StartService("Production", settings);
 
         // The default is a fixed past date, which suits every test about the cancel/status MECHANISM. The
         // customer's notice period is the one rule that cannot be expressed against a fixed date -- "more than
@@ -115,17 +122,18 @@ public class PaymentsAndStatusTest(ServiceHostFixture<BookingAnchor> host, Crypt
         // The forgery this guards against: UpdateAppointmentCommandHandler used to copy whatever
         // status arrived in the body, so a customer could mark a brand-new appointment Completed — a claim
         // that work was delivered — and the guards on AppointmentEntity never ran.
-        using var service = await StartWithAnAppointmentAsync();
+        var start = NextBookableStart();
+        using var service = await StartWithAnAppointmentAsync(startUtc: start);
 
         var response = await service.Client.SendAsync(Authorised(
-            HttpMethod.Put, "api/v1/booking/appointments/", Customer, TokenFactory.CustomerRole,
+            HttpMethod.Put, "api/v1/booking/appointments/", Provider, TokenFactory.ProviderRole,
             new
             {
                 identifier = Appointment,
                 emailProvider = Provider,
                 emailCustomer = Customer,
-                start = "2026-09-01T10:00:00Z",
-                end = "2026-09-01T12:00:00Z",
+                start,
+                end = start.AddHours(2),
                 // The INTEGER form, because that is what this API actually binds: no JsonStringEnumConverter
                 // is registered, so `"Completed"` would fail model binding with a bare 400 and this test would
                 // pass for the wrong reason — proving nothing about whether the status was ignored.
@@ -149,7 +157,7 @@ public class PaymentsAndStatusTest(ServiceHostFixture<BookingAnchor> host, Crypt
 
         // And the fields the caller DOES own were applied, so this is "status is ignored", not "the whole
         // request is ignored".
-        Assert.Equal(new DateTime(2026, 9, 1, 12, 0, 0, DateTimeKind.Utc), stored.End);
+        Assert.Equal(start.AddHours(2), stored.End);
     }
 
     [Fact]
@@ -218,7 +226,8 @@ public class PaymentsAndStatusTest(ServiceHostFixture<BookingAnchor> host, Crypt
             HttpMethod.Post, $"api/v1/booking/appointments/{Appointment}/status",
             Stranger, TokenFactory.ProviderRole, new { status = "Booked" }));
 
-        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        // 404, the same answer as an unknown identifier, so the route cannot confirm the appointment exists.
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
         Assert.Equal(AppointmentStatus.Requested, (await StoredAsync(service)).AppointmentStatus);
     }
 
@@ -518,6 +527,40 @@ public class PaymentsAndStatusTest(ServiceHostFixture<BookingAnchor> host, Crypt
         Assert.StartsWith("acct_local_", stored.StripeConnectedAccountId);
         Assert.True(stored.StripeChargesEnabled);
         Assert.True(stored.StripePayoutsEnabled);
+    }
+
+    // Stripe redirects the payer's browser to these URLs, so a deployment must build them on its configured https
+    // Gateway base — never on the caller-written Host header, which behind the Gateway is an internal address.
+    [Theory]
+    [InlineData("api/v1/booking/payments/customer/setup", TokenFactory.CustomerRole, null)]
+    [InlineData("api/v1/booking/payments/customer/setup", TokenFactory.CustomerRole, "http://gateway.example")]
+    [InlineData("api/v1/booking/payments/provider/onboarding", TokenFactory.ProviderRole, null)]
+    [InlineData("api/v1/booking/payments/provider/onboarding", TokenFactory.ProviderRole, "http://gateway.example")]
+    public async Task PaymentSetup_WithoutAnHttpsPublicBase_FailsClosedAndWritesNothing(
+        string route, string role, string? configuredBase)
+    {
+        using var service = await StartWithAnAppointmentAsync(paymentsBaseUrl: configuredBase);
+        var caller = role == TokenFactory.CustomerRole ? Customer : Provider;
+        if (role == TokenFactory.CustomerRole)
+        {
+            await service.Database.GetCollection<CustomerEntity>("customers").InsertOneAsync(new CustomerEntity
+            {
+                Id = ObjectId.GenerateNewId(), Email = Customer, FirstName = "Status", LastName = "Customer"
+            });
+        }
+
+        var request = Authorised(HttpMethod.Post, route, caller, role);
+        request.Headers.Host = "attacker.example";
+        var response = await service.Client.SendAsync(request);
+
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+        Assert.DoesNotContain("attacker.example", await response.Content.ReadAsStringAsync());
+        var customer = await service.Database.GetCollection<CustomerEntity>("customers")
+            .Find(Builders<CustomerEntity>.Filter.Eq(c => c.Email, Customer)).FirstOrDefaultAsync();
+        Assert.Null(customer?.StripeCustomerId);
+        var provider = await service.Database.GetCollection<ProviderEntity>("providers")
+            .Find(Builders<ProviderEntity>.Filter.Eq(p => p.Email, Provider)).FirstOrDefaultAsync();
+        Assert.Null(provider?.StripeConnectedAccountId);
     }
 
     [Fact]

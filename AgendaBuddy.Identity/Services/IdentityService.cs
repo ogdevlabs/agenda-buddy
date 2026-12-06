@@ -33,6 +33,24 @@ public class IdentityService(
     private static readonly TimeSpan EmailVerificationTokenLifetime = TimeSpan.FromHours(24);
     private static readonly TimeSpan EmailVerificationCodeLifetime = TimeSpan.FromMinutes(15);
 
+    /// <summary>How long a just-rotated refresh token may be replayed before it is treated as stolen.</summary>
+    public static readonly TimeSpan RefreshReuseGrace = TimeSpan.FromSeconds(30);
+
+    /// <summary>RFC 5321's limit on a forward path.</summary>
+    public const int MaxEmailLength = 254;
+
+    /// <summary>
+    /// BCrypt reads only the first 72 bytes of its input and silently ignores the rest, so a longer password
+    /// would accept any string sharing its first 72 bytes. A new password over the limit is refused rather
+    /// than truncated.
+    /// </summary>
+    public const int MaxPasswordBytes = 72;
+
+    private const int MaxPresentedPasswordLength = 1024;
+
+    /// <summary>Wrong six-digit codes tolerated per issued code before it stops working.</summary>
+    public const int MaxEmailCodeAttempts = 5;
+
     /// <summary>
     /// Lockout thresholds. Both parameters are optional so the shipped defaults apply to any caller that
     /// has not configured them — including the 20-odd unit tests that predate this feature.
@@ -50,8 +68,10 @@ public class IdentityService(
     {
         email = email.ToLowerInvariant();
 
-        if (password.Length < 8 || string.IsNullOrWhiteSpace(password))
-            throw new AuthValidationException("Password must be at least 8 characters.");
+        if (email.Length > MaxEmailLength)
+            throw new AuthValidationException($"Email must be at most {MaxEmailLength} characters.");
+
+        ValidateNewPassword(password);
 
         if (!AllowedRoles.Contains(role))
             throw new AuthValidationException("Role must be 'Provider' or 'Customer'.");
@@ -68,10 +88,21 @@ public class IdentityService(
             throw new ServiceUnavailableException();
         }
 
-        if (existing is not null)
-            throw new ConflictException("An account with this email already exists.");
-
         var hash = BCrypt.Net.BCrypt.HashPassword(password, workFactor: 12);
+
+        if (existing is not null)
+        {
+            // Answered exactly like a new registration — same status, same BCrypt cost, one email — so the route
+            // cannot be used to test which addresses have accounts. The owner is told by email instead, and nothing
+            // is written: the existing credential, its password and any pending confirmation stay as they were. An
+            // owner whose address was squatted by an unconfirmed registration recovers it with a password reset,
+            // which also confirms the address.
+            _log.LogInformation("credential.register-existing for {Account}: owner notified", AccountReference(email));
+            await SendAccountExistsEmailAsync(email);
+            return new RegistrationResponse(
+                Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)), CreateEmailVerificationCode());
+        }
+
         var (verificationOpaque, verificationHash) = CreateRefreshToken();
         var verificationCode = CreateEmailVerificationCode();
         var verificationExpiry = clock.UtcNow.Add(EmailVerificationTokenLifetime);
@@ -221,7 +252,11 @@ public class IdentityService(
                 {
                     { "email", email },
                     { "email_verification_token.code_hash", HashToken(code) },
-                    { "email_verification_token.code_expiry", new BsonDocument("$gt", now) }
+                    { "email_verification_token.code_expiry", new BsonDocument("$gt", now) },
+                    {
+                        "email_verification_token.code_attempts",
+                        new BsonDocument("$not", new BsonDocument("$gte", MaxEmailCodeAttempts))
+                    }
                 },
                 new BsonDocument
                 {
@@ -235,10 +270,45 @@ public class IdentityService(
         }
 
         if (credential is null)
+        {
+            await CountFailedEmailCodeAsync(email, now);
             throw new UnauthorizedException("This confirmation code is invalid or has expired.");
+        }
 
         _log.LogInformation(
             "credential.email-confirmed ok for {Account}", AccountReference(credential.Email));
+    }
+
+    private static void ValidateNewPassword(string? password)
+    {
+        if (string.IsNullOrWhiteSpace(password) || password.Length < 8)
+            throw new AuthValidationException("Password must be at least 8 characters.");
+
+        if (System.Text.Encoding.UTF8.GetByteCount(password) > MaxPasswordBytes)
+            throw new AuthValidationException($"Password must be at most {MaxPasswordBytes} bytes.");
+    }
+
+    /// <summary>
+    /// Counts a wrong code against the account's live verification token. The count rides the success
+    /// filter, so once it reaches <see cref="MaxEmailCodeAttempts"/> even the right code is refused until a
+    /// resend issues a fresh one. Filtered on a live code so it never creates a token on an account without one.
+    /// </summary>
+    private async Task CountFailedEmailCodeAsync(string email, DateTime now)
+    {
+        try
+        {
+            await repository.FindOneAndUpdateAsync(
+                new BsonDocument
+                {
+                    { "email", email },
+                    { "email_verification_token.code_expiry", new BsonDocument("$gt", now) }
+                },
+                new BsonDocument("$inc", new BsonDocument("email_verification_token.code_attempts", 1)));
+        }
+        catch (Exception ex) when (IsMongoDown(ex))
+        {
+            throw new ServiceUnavailableException();
+        }
     }
 
     /// <summary>
@@ -267,6 +337,14 @@ public class IdentityService(
     {
         email = email.ToLowerInvariant();
         var account = AccountReference(email);
+
+        // Neither can belong to an account; refused without a database read, but after the same BCrypt cost
+        // so the refusal is not distinguishable by timing.
+        if (email.Length > MaxEmailLength || password.Length > MaxPresentedPasswordLength)
+        {
+            BCrypt.Net.BCrypt.Verify(string.Empty, DummyHash);
+            throw new UnauthorizedException();
+        }
 
         CredentialEntity? credential;
         try
@@ -408,12 +486,13 @@ public class IdentityService(
                 { "$or", NotLocked(now) }
             };
 
+            var rotated = RefreshTokenSubdocument(refreshHash, now.AddHours(24));
+            rotated.Add("previous_hash", presentedHash);
+            rotated.Add("rotated_at", now);
+
             credential = await repository.FindOneAndUpdateAsync(
                 filter,
-                new BsonDocument(
-                    "$set",
-                    new BsonDocument(
-                        "refresh_token", RefreshTokenSubdocument(refreshHash, now.AddHours(24)))));
+                new BsonDocument("$set", new BsonDocument("refresh_token", rotated)));
         }
         catch (Exception ex) when (IsMongoDown(ex))
         {
@@ -422,9 +501,11 @@ public class IdentityService(
 
         if (credential is null)
         {
+            await EndSessionOnReplayAsync(presentedHash, now);
+
             // Deliberately no account reference: there is no account to name. The token did not match
-            // an unlocked credential holding it, and the four reasons for that — unknown, expired,
-            // already used, locked — are one outcome to the caller.
+            // an unlocked credential holding it, and the five reasons for that — unknown, expired,
+            // already used, replayed, locked — are one outcome to the caller.
             _log.LogInformation("credential.rotated refused: no unlocked account holds that token");
             throw new UnauthorizedException("Refresh token is invalid or expired.");
         }
@@ -442,6 +523,42 @@ public class IdentityService(
 
         return new TokenResponse(
             CreateAccessToken(privateKeyPem, credential.Email, credential.Role), refreshOpaque);
+    }
+
+    /// <summary>
+    /// A rotated-out refresh token presented again after <see cref="RefreshReuseGrace"/> means it was copied:
+    /// the legitimate client already holds its replacement. Whoever is replaying it may be the thief or the victim,
+    /// so the only safe answer is to end the session for both — unset the live refresh token and revoke every
+    /// access token the account holds — and make the owner sign in again with their password.
+    /// </summary>
+    /// <remarks>
+    /// Inside the grace window a replay is refused without ending anything: two requests racing on the same expired
+    /// access token each try to refresh, and only one can win. That is a client bug, not a theft.
+    /// </remarks>
+    private async Task EndSessionOnReplayAsync(string presentedHash, DateTime now)
+    {
+        CredentialEntity? replayed;
+        try
+        {
+            replayed = await repository.FindOneAndUpdateAsync(
+                new BsonDocument
+                {
+                    { "refresh_token.previous_hash", presentedHash },
+                    { "refresh_token.rotated_at", new BsonDocument("$lt", now - RefreshReuseGrace) }
+                },
+                new BsonDocument("$unset", new BsonDocument("refresh_token", "")));
+        }
+        catch (Exception ex) when (IsMongoDown(ex))
+        {
+            throw new ServiceUnavailableException();
+        }
+
+        if (replayed is null)
+            return;
+
+        _log.LogWarning(
+            "credential.refresh-reuse detected for {Account}: session ended", AccountReference(replayed.Email));
+        await RevokeAllAccessTokensAsync(replayed.Email);
     }
 
     public async Task LogoutAsync(string refreshToken, string? accessToken = null)
@@ -462,24 +579,30 @@ public class IdentityService(
             throw new ServiceUnavailableException();
         }
 
-        if (credential is not null)
-        {
-            _log.LogInformation(
-                "credential.session-ended ok for {Account}", AccountReference(credential.Email));
-        }
+        if (credential is null)
+            return;
 
-        await RevokeAccessTokenAsync(accessToken);
+        _log.LogInformation(
+            "credential.session-ended ok for {Account}", AccountReference(credential.Email));
+
+        // Only a refresh token that matched a live session may revoke anything, and only that session's own
+        // access token — an anonymous caller holding nothing cannot write to the denylist.
+        await RevokeAccessTokenAsync(accessToken, credential.Email);
     }
 
     /// <summary>
-    /// Denylists the caller's own access token so it stops working immediately, instead of
-    /// staying valid for up to its full 60-minute lifetime after logout. The token is decoded,
-    /// not re-validated — a caller can only submit a token it already legitimately holds (or a
-    /// garbage string, which decodes to nothing and is silently skipped, same as no token at
-    /// all); there is no signature to re-check here that every other service doesn't already
-    /// enforce on the next request that would have used it.
+    /// Denylists the caller's own access token so it stops working immediately, instead of staying valid
+    /// for up to its full 60-minute lifetime after logout.
     /// </summary>
-    private async Task RevokeAccessTokenAsync(string? accessToken)
+    /// <remarks>
+    /// ⚠️ The token is <b>fully validated</b> — signature, issuer, algorithm — and must belong to
+    /// <paramref name="expectedSubject"/> before anything is written. <c>/logout</c> is anonymous, so a
+    /// decode-only read would let anyone write an arbitrary <c>jti</c>/<c>exp</c> into the denylist every
+    /// service queries on every request: a forged <c>jti</c> equal to the global cutoff id would overwrite
+    /// the incident-response kill switch, and random ones with far-future expiries would grow the collection
+    /// without bound. Lifetime is not validated because an expired token needs no revoking and is skipped.
+    /// </remarks>
+    private async Task RevokeAccessTokenAsync(string? accessToken, string expectedSubject)
     {
         if (string.IsNullOrWhiteSpace(accessToken) || tokenRevocationStore is null)
             return;
@@ -487,18 +610,71 @@ public class IdentityService(
         JwtSecurityToken jwt;
         try
         {
-            jwt = new JwtSecurityTokenHandler().ReadJwtToken(accessToken);
+            new JwtSecurityTokenHandler { MapInboundClaims = false }.ValidateToken(
+                accessToken, AccessTokenValidationParameters(), out var validated);
+            jwt = (JwtSecurityToken)validated;
         }
-        catch (ArgumentException)
+        catch (Exception ex) when (ex is ArgumentException or SecurityTokenException or InvalidCastException)
         {
+            _log.LogInformation("credential.revoke skipped: access token did not validate");
+            return;
+        }
+
+        var sub = jwt.Claims.FirstOrDefault(c => c.Type == JwtRegisteredClaimNames.Sub)?.Value;
+        if (!string.Equals(sub, expectedSubject, StringComparison.OrdinalIgnoreCase))
+        {
+            _log.LogWarning("credential.revoke refused: access token belongs to a different account");
             return;
         }
 
         var jti = jwt.Claims.FirstOrDefault(c => c.Type == JwtRegisteredClaimNames.Jti)?.Value;
-        if (string.IsNullOrEmpty(jti))
+        if (jti is null || !Guid.TryParse(jti, out _))
             return;
 
-        await tokenRevocationStore.RevokeAsync(jti, new DateTimeOffset(jwt.ValidTo, TimeSpan.Zero));
+        var expiresAt = new DateTimeOffset(DateTime.SpecifyKind(jwt.ValidTo, DateTimeKind.Utc));
+        if (expiresAt <= new DateTimeOffset(DateTime.SpecifyKind(clock.UtcNow, DateTimeKind.Utc)))
+            return;
+
+        await tokenRevocationStore.RevokeAsync(jti, expiresAt);
+    }
+
+    /// <summary>
+    /// Ends every access token <paramref name="email"/> holds on any device, not only the one presented.
+    /// </summary>
+    /// <remarks>
+    /// Best-effort on a store outage: the credential change it accompanies is already written, and
+    /// reporting a completed reset or deletion as failed would leave the caller retrying something done.
+    /// </remarks>
+    private async Task RevokeAllAccessTokensAsync(string email)
+    {
+        if (tokenRevocationStore is null)
+            return;
+
+        try
+        {
+            await tokenRevocationStore.RevokeAllForSubjectAsync(
+                email, new DateTimeOffset(DateTime.SpecifyKind(clock.UtcNow, DateTimeKind.Utc)));
+        }
+        catch (Exception ex) when (IsMongoDown(ex))
+        {
+            _log.LogWarning(ex, "credential.revoke-all failed for {Account}", AccountReference(email));
+        }
+    }
+
+    private static TokenValidationParameters AccessTokenValidationParameters()
+    {
+        var rsa = RSA.Create();
+        rsa.ImportFromPem(ReadPrivateKeyPem());
+        return new TokenValidationParameters
+        {
+            ValidateIssuer = true,
+            ValidIssuer = Issuer,
+            ValidateAudience = false,
+            ValidateLifetime = false,
+            ValidateIssuerSigningKey = true,
+            IssuerSigningKey = new RsaSecurityKey(rsa.ExportParameters(false)),
+            ValidAlgorithms = [SecurityAlgorithms.RsaSha256],
+        };
     }
 
     /// <summary>
@@ -587,8 +763,7 @@ public class IdentityService(
         email = email.ToLowerInvariant();
         var account = AccountReference(email);
 
-        if (string.IsNullOrWhiteSpace(newPassword) || newPassword.Length < 8)
-            throw new AuthValidationException("Password must be at least 8 characters.");
+        ValidateNewPassword(newPassword);
 
         var presentedHash = HashToken(token);
         var now = clock.UtcNow;
@@ -612,13 +787,17 @@ public class IdentityService(
                         "$set", new BsonDocument
                         {
                             { "password_hash", newHash },
-                            { "must_reset_password", false }
+                            { "must_reset_password", false },
+                            // The reset token only ever reaches the address's inbox, so redeeming it proves
+                            // control of the address — the same proof email confirmation asks for.
+                            { "email_verified", true }
                         }
                     },
                     {
                         "$unset", new BsonDocument
                         {
-                            { "reset_token", "" }, { "refresh_token", "" }, { "lock_until", "" }
+                            { "reset_token", "" }, { "refresh_token", "" }, { "lock_until", "" },
+                            { "email_verification_token", "" }
                         }
                     }
                 });
@@ -637,6 +816,9 @@ public class IdentityService(
         }
 
         _log.LogInformation("credential.password-reset-confirmed ok for {Account}", account);
+
+        // The old password can no longer be trusted, so neither can any access token minted under it.
+        await RevokeAllAccessTokensAsync(email);
     }
 
     /// <summary>
@@ -876,6 +1058,29 @@ public class IdentityService(
     private sealed record EmailContent(string Text, string Html);
 
     /// <summary>
+    /// Sent instead of a confirmation when somebody registers an address that already has an account. States no
+    /// more than the owner already knows, and points at the two things they might have meant to do.
+    /// </summary>
+    private async Task SendAccountExistsEmailAsync(string email)
+    {
+        if (emailSender is null) return;
+
+        const string text =
+            "Someone tried to create an AgendaMe account with this email address, but you already have one.\n\n"
+            + "If it was you, sign in instead -- or reset your password from the sign-in screen if you have forgotten "
+            + "it. If it wasn't you, ignore this message: nothing about your account has changed.\n\n"
+            + "Alguien intentó crear una cuenta de AgendaMe con este correo, pero ya tienes una. Si fuiste tú, inicia "
+            + "sesión o restablece tu contraseña. Si no fuiste tú, ignora este mensaje: tu cuenta no ha cambiado.";
+        var html = "<p>" + System.Net.WebUtility.HtmlEncode(text).Replace("\n\n", "</p><p>") + "</p>";
+
+        await emailSender.SendAsync(
+            email,
+            "You already have an AgendaMe account / Ya tienes una cuenta de AgendaMe",
+            text,
+            html);
+    }
+
+    /// <summary>
     /// Reset message. Deliberately does not state whether the address had an account -- the route answers
     /// 202 either way, and this message is only ever sent when one exists.
     /// </summary>
@@ -885,7 +1090,7 @@ public class IdentityService(
               + "It expires in 30 minutes. If this wasn't you, ignore this message -- nothing changes until a "
               + "new password is confirmed."
             : $"A password reset was requested for your AgendaMe account.\n\nReset it here:\n\n"
-              + $"{_email.AppLinkBaseUrl!.TrimEnd('/')}/reset-password?token={token}\n\n"
+              + $"{_email.AppLinkBaseUrl!.TrimEnd('/')}/reset-password?token={Uri.EscapeDataString(token)}\n\n"
               + "The link expires in 30 minutes. If this wasn't you, ignore this message -- nothing changes "
               + "until a new password is confirmed.";
 
@@ -1037,7 +1242,8 @@ public class IdentityService(
         _log.LogInformation(
             "credential.deleted for {Account} ({Count} credential(s))", account, deleted);
 
-        await RevokeAccessTokenAsync(accessToken);
+        await RevokeAccessTokenAsync(accessToken, email);
+        await RevokeAllAccessTokensAsync(email);
     }
 
     public static string HashToken(string token)

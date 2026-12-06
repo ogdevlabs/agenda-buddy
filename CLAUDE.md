@@ -6,7 +6,7 @@ Agenda Buddy is a scheduling and appointment management platform for independent
 
 - **Language:** C# / .NET 10 (`net10.0`)
 - **Framework:** ASP.NET Core Minimal APIs (one service per domain)
-- **Orchestration:** .NET Aspire — `Aspire.AppHost.Sdk` pinned at 13.4.6, `Aspire.Hosting.*` NuGet packages at 13.5.3 (bumped by Dependabot 2026-08-26, PR #67 — the `Sdk` tag itself is a separate, still-13.4.6 pin), **hosting-only** — `AgendaBuddy.AppHost` + `AgendaBuddy.ServiceDefaults`
+- **Orchestration:** .NET Aspire — `Aspire.AppHost.Sdk` pinned at 13.4.6, `Aspire.Hosting.*` NuGet packages at 13.6.5 (bumped 2026-12-05 for CVE-2026-118740 / CVE-2026-120006, which made 13.5.3 fail the dependency audit — the `Sdk` tag itself is a separate, still-13.4.6 pin), **hosting-only** — `AgendaBuddy.AppHost` + `AgendaBuddy.ServiceDefaults`
 - **Database:** MongoDB (MongoDB.Driver **pinned at 2.25.0** — see the Aspire caveat below)
 - **Messaging:** MediatR (CQRS) in-process. **There is no message broker.** Kafka was removed 2026-09-02: it had zero producers and zero consumers, created a topic per provider/customer that nothing ever opened, and an unreachable broker made profile creation fail — so its only functional effect was to block signup. Customer-to-provider messaging is MongoDB-backed (`AgendaBuddy.Customer.Api/Modules/MessageModule.cs`), not queue-backed. Notification fan-out (in-app + email + push) is likewise synchronous and in-process, via `INotificationDispatcher` — there is no outbox and no retry, which is why every channel is best-effort by contract
 - **Result/validation:** FluentResults (`Result`/`Result<T>` returned by every Booking/Calendar/Customer/Provider/Services/Profession command/query handler, replacing a string-sniffed `"exception"`-prefix convention), Validot (declarative `Specification<T>` DSL — partially migrated, only 3 of Booking's 10 routes use it), GuardClauses (package id `GuardClauses`, not Ardalis — `GuardClause.ArgumentIsNotNull`). Mapster is ADR-049-approved for this line but has no call sites yet
@@ -262,6 +262,14 @@ so the environment name cannot distinguish a laptop from a deployment (ADR-033).
 `Security__Local=true` locally and turns both **on** in the cloud graph; each service warns at startup,
 naming the key, when a control is off outside a local run. Full surface in
 `docs/pdlc/context/06-configuration.md`.
+
+`Security:ForwardedHeaders:Enabled` is the third, same gating (`AgendaBuddy.ServiceDefaults/ForwardedHeaders.cs`,
+placed first in every pipeline by a startup filter). ⚠️ **Without it, every per-IP limiter is one global bucket in
+the cloud** — behind YARP and the ACA ingress every request's `RemoteIpAddress` is an internal hop, so one client
+could 429 every user's login. It trusts private-range hops only (`Security:KnownNetworks` overrides), and the
+Gateway **overwrites** client-supplied `X-Forwarded-*` rather than appending. The cloud graph enables it on all 7
+services and the Gateway. The full December 2026 review, and what it left open, is
+`docs/security/SECURITY-REVIEW-2026-12.md`.
 
 **CONSTITUTION §7's security scan (dependency audit + secret scan) is automated and always-on in CI**
 (`security-scan`, `if: always()`) — see the Key Files entries for `.github/workflows/dotnet.yml`,

@@ -23,13 +23,14 @@ public class MessageModule : ICarterModule
         // The recipient is the caller's `sub` claim and there is NO parameter. A recipient parameter
         // would be a thing to tamper with — `MessageService.GetInboxAsync` takes one, and passing a client-supplied
         // value through would hand any authenticated caller anyone else's inbox.
+        // `limit` is clamped, never rejected (ADR-023): newest first, at most MessageService.MaxReadLimit.
         messages.MapGet("/", async Task<Results<Ok<IEnumerable<MessageEntity>>, ForbidHttpResult>> (
-                ClaimsPrincipal user, IMessageService service) =>
+                ClaimsPrincipal user, IMessageService service, int? limit) =>
             {
                 var caller = user.FindFirstValue(ClaimTypes.NameIdentifier);
                 if (caller is null) return TypedResults.Forbid();
 
-                return TypedResults.Ok(await service.GetInboxAsync(caller));
+                return TypedResults.Ok(await service.GetInboxAsync(caller, limit));
             })
             .WithName("GetInbox")
             .RequireAuthorization();
@@ -39,12 +40,12 @@ public class MessageModule : ICarterModule
         // URL space at all — it is unrequestable rather than merely refused.
         messages.MapGet("/thread/{counterpartEmail}",
                 async Task<Results<Ok<IEnumerable<MessageEntity>>, ForbidHttpResult>> (
-                    string counterpartEmail, ClaimsPrincipal user, IMessageService service) =>
+                    string counterpartEmail, ClaimsPrincipal user, IMessageService service, int? limit) =>
                 {
                     var caller = user.FindFirstValue(ClaimTypes.NameIdentifier);
                     if (caller is null) return TypedResults.Forbid();
 
-                    return TypedResults.Ok(await service.GetThreadAsync(caller, counterpartEmail));
+                    return TypedResults.Ok(await service.GetThreadAsync(caller, counterpartEmail, limit));
                 })
             .WithName("GetMessageThread")
             .RequireAuthorization();
@@ -117,7 +118,8 @@ public class MessageModule : ICarterModule
                 return TypedResults.Created($"/api/v1/messages/{message.Id}", message);
             })
             .WithName("SendMessage")
-            .RequireAuthorization();
+            .RequireAuthorization()
+            .RequireRateLimiting(MessageRateLimiting.SendPolicy);
 
         // Only the RECIPIENT may mark a message read. A sender marking their own message read is meaningless, and
         // permitting it would let a sender probe whether an id exists.

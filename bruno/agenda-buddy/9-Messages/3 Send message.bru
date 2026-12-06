@@ -31,6 +31,9 @@ docs {
   in half is worse than one that was not sent: the sender is told it arrived. The compose box caps at the
   same number so a client does not send one to be refused.
 
+  **Rate-limited per sender, always on:** 30 sends per minute per `sub` (sliding window). Past that the
+  route answers `429` with a `Retry-After` header.
+
   `201 Created` returns the stored `MessageEntity`, with the server-derived `threadId`. Sending also
   dispatches a `MessageReceived` notification to the recipient — in-app inbox **and** push,
   deliberately **no email** (a conversation that emails every line is what makes people mute a

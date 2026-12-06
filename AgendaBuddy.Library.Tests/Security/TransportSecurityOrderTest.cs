@@ -135,6 +135,23 @@ public class TransportSecurityOrderTest
         Assert.DoesNotContain(RedirectionCall, ProgramSource(service), StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("AgendaBuddy.Identity")]
+    [InlineData("AgendaBuddy.Booking.Api")]
+    [InlineData("AgendaBuddy.Calendar.Api")]
+    [InlineData("AgendaBuddy.Customer.Api")]
+    [InlineData("AgendaBuddy.Profession.Api")]
+    [InlineData("AgendaBuddy.Provider.Api")]
+    [InlineData("AgendaBuddy.Services.Api")]
+    [InlineData("AgendaBuddy.Gateway")]
+    public void NoService_CallsUseForwardedHeadersDirectly(string service)
+    {
+        // AddServiceDefaults places it first in every pipeline with a private-network trust list. A direct call
+        // lands wherever that line happens to be — after a limiter — and its framework defaults trust a
+        // different set of peers.
+        Assert.DoesNotContain("UseForwardedHeaders(", ProgramSource(service), StringComparison.Ordinal);
+    }
+
     private static string ProgramSource(string service) =>
         File.ReadAllText(Path.Combine(RepositoryRoot(), service, "Program.cs"));
 

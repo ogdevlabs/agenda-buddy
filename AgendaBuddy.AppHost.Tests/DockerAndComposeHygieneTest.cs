@@ -43,6 +43,26 @@ public class DockerAndComposeHygieneTest
     public static IEnumerable<object[]> DeletedProjectNames() =>
         DeletedProjects.Select(name => new object[] { name });
 
+    // A bare "27017:27017" publishes the unauthenticated local MongoDB on every interface of the machine,
+    // which on a shared network is anyone's database.
+    [Theory]
+    [InlineData("27017")]
+    [InlineData("2181")]
+    [InlineData("9092")]
+    [InlineData("8081")]
+    [InlineData("8080")]
+    public void ComposeInfrastructurePortsBindToLoopbackOnly(string port)
+    {
+        var content = File.ReadAllText(Path.Combine(RepoRoot(), "docker-compose.override.yml"));
+
+        var published = Regex.Matches(content, $@"(?m)^\s*-\s*""?(?<binding>[^""\s]*{port}:{port})""?\s*$")
+            .Select(match => match.Groups["binding"].Value)
+            .ToList();
+
+        Assert.NotEmpty(published);
+        Assert.All(published, binding => Assert.StartsWith("127.0.0.1:", binding, StringComparison.Ordinal));
+    }
+
     // Requirement 1 / AC 2: neither compose file declares the three no-op service blocks.
     [Theory]
     [InlineData("docker-compose.yml")]

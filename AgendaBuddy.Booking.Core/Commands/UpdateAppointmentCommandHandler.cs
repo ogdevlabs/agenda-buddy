@@ -1,78 +1,118 @@
 namespace AgendaBuddy.Booking.Core.Commands;
 
-// Constructor takes only DI-resolvable services; the per-request
-// AppointmentEntity comes from the command, and the handler returns Result<AppointmentEntity>
-// instead of a string-sniffed convention. Typed against IBookingService/IProviderService, not the
-// concrete classes -- both interfaces already cover everything this handler calls (no
-// AppendAppointmentAsync/ChangeStatusAsync needed here, unlike Book/ChangeStatus), so this handler
-// is fully Moq-mockable with zero Library changes (Party Review, Echo's finding).
+/// <summary>
+/// The provider moving an appointment's times.
+/// </summary>
+/// <remarks>
+/// <para>
+/// Every decision is made against the STORED appointment, never the request body. The body names the participants,
+/// and a guard that trusted them let anyone who put their own address in the body move any appointment whose
+/// identifier they knew. Only the stored provider may move it: the calendar is theirs, and a customer asks through
+/// the reschedule-request route instead.
+/// </para>
+/// <para>
+/// The new window is held to the same rules a booking is: in the future, inside the provider's working hours, and
+/// clear of their other appointments. Without them this route was a way to place a session anywhere the booking
+/// route would refuse.
+/// </para>
+/// <para>
+/// Status is server-owned and is not read from the body; it changes only through the status route.
+/// </para>
+/// </remarks>
 public class UpdateAppointmentCommandHandler(
     IMediator mediator,
     IProviderService providerService,
     IBookingService bookingService,
-    IEventStore eventStore) : IRequestHandler<UpdateAppointmentCommand, Result<AppointmentEntity>>
+    IEventStore eventStore,
+    IDateTimeProvider dateTimeProvider) : IRequestHandler<UpdateAppointmentCommand, Result<AppointmentEntity>>
 {
     public async Task<Result<AppointmentEntity>> Handle(UpdateAppointmentCommand request, CancellationToken cancellationToken)
     {
         GuardClause.ArgumentIsNotNull(request, nameof(request));
 
-        var appointmentEntity = request.AppointmentEntity;
-        await mediator.Publish(new UpdateAppointmentEvent { AppointmentEntity = appointmentEntity },
-            cancellationToken);
-        var updated = await SearchAndUpdateAppointment(appointmentEntity);
-        if (updated is not null)
+        var requested = request.AppointmentEntity;
+        await mediator.Publish(new UpdateAppointmentEvent { AppointmentEntity = requested }, cancellationToken);
+
+        var outcome = await SearchAndUpdateAppointment(requested, request.RequestedByEmail);
+        if (outcome.IsSuccess)
         {
-            var successEvent = new Event
+            await eventStore.SaveAsync(new Event
             {
                 Id = ObjectId.GenerateNewId(),
                 TimeStamp = DateTime.UtcNow,
                 Status = "Success",
                 Type = "UpdateAppointmentCommand",
-                Data = JsonSerializer.Serialize(updated)
-            };
-            await eventStore.SaveAsync(successEvent);
-            // Party Review (agenda-buddy-2hd): returns the actual persisted entity, not
-            // request.AppointmentEntity -- the client-submitted object still carries whatever
-            // AppointmentStatus the caller sent, even though the write below never persists it.
-            // Echoing that object back would tell the caller their forged status was accepted.
-            return Result.Ok(updated);
+                Data = JsonSerializer.Serialize(outcome.Value)
+            });
+            return outcome;
         }
 
-        var failEvent = new Event
+        await eventStore.SaveAsync(new Event
         {
             Id = ObjectId.GenerateNewId(),
             TimeStamp = DateTime.UtcNow,
             Status = "Failed",
             Type = "UpdateAppointmentCommand",
-            Data = JsonSerializer.Serialize(appointmentEntity)
-        };
-        await eventStore.SaveAsync(failEvent);
-        return Result.Fail<AppointmentEntity>(
-            $"Error when trying to update appointment identifier: {appointmentEntity.Identifier}");
+            Data = JsonSerializer.Serialize(requested)
+        });
+        return outcome;
     }
 
-    private async Task<AppointmentEntity?> SearchAndUpdateAppointment(AppointmentEntity appointmentEntity)
+    private async Task<Result<AppointmentEntity>> SearchAndUpdateAppointment(
+        AppointmentEntity requested, string requestedByEmail)
     {
-        var identifier = appointmentEntity.Identifier;
-        var filter = SupportTools<ProviderEntity>.FilterByEmail(appointmentEntity.EmailProvider);
-        var provider = await providerService.FindProvidersAsync(filter);
-        if (provider == null) return null;
-        var appointment = provider.AppointmentEntities.FirstOrDefault(ap => ap.Identifier == identifier);
-        if (appointment == null) return null;
+        var identifier = requested.Identifier;
+        var notUpdated = $"Error when trying to update appointment identifier: {identifier}";
 
-        // Appointment status is SERVER-OWNED, so the client's value is
-        // ignored here and the stored status is preserved. This line used to be
-        //     appointment.AppointmentStatus = appointmentEntity.AppointmentStatus;
-        // which copied whatever the caller put in the request body, bypassing AppointmentEntity.Book() and
-        // .Complete() entirely — the two methods that hold the transition rules and were, as a result, dead
-        // code. A customer could mark a brand-new appointment Completed, asserting that work was delivered.
-        // Status changes now go through POST /api/v1/booking/appointments/{identifier}/status, which applies
-        // the transition through the entity. The description is derived from the status for the same reason:
-        // it is a rendering of the status, so accepting it from the caller would let the two disagree.
-        appointment.Start = appointmentEntity.Start;
-        appointment.End = appointmentEntity.End;
-        var updateAppointment = await bookingService.UpdateAppointmentAsync(identifier, appointment);
-        if (!updateAppointment) return null;
-        return await providerService.UpdateProviderAsync(provider.Id.ToString(), provider) ? appointment : null;
+        var stored = await bookingService.SearchAppointmentAsync(identifier);
+        if (stored is null) return Result.Fail<AppointmentEntity>(notUpdated);
+
+        if (!string.Equals(requestedByEmail, stored.EmailProvider, StringComparison.OrdinalIgnoreCase))
+            return Result.Fail<AppointmentEntity>(
+                "Only the provider can move a session directly. A customer requests a reschedule.");
+
+        if (stored.AppointmentStatus is AppointmentStatus.Completed or AppointmentStatus.Cancelled)
+            return Result.Fail<AppointmentEntity>("A completed or cancelled appointment cannot be moved.");
+
+        var start = requested.Start;
+        var end = requested.End;
+        if (end <= start)
+            return Result.Fail<AppointmentEntity>("An appointment must end after it starts.");
+        if (start <= dateTimeProvider.UtcNow)
+            return Result.Fail<AppointmentEntity>("Appointments must be moved to a future time.");
+
+        var provider = await providerService.FindProvidersAsync(
+            SupportTools<ProviderEntity>.FilterByEmail(stored.EmailProvider));
+        if (provider is null) return Result.Fail<AppointmentEntity>(notUpdated);
+
+        if (!AvailabilityCalculator.IsWithinWorkingHours(provider, start, end))
+            return Result.Fail<AppointmentEntity>(
+                $"{stored.EmailProvider} is not available then. Pick a time from their calendar.");
+
+        // The provider's embedded list is the calendar the booking route's overlap query also describes; the
+        // appointment being moved is excluded, so shifting a session by half an hour does not collide with itself.
+        var overlaps = (provider.AppointmentEntities ?? []).Any(a =>
+            a.Identifier != identifier
+            && !a.DayOff
+            && a.AppointmentStatus != AppointmentStatus.Cancelled
+            && a.Start < end
+            && a.End > start);
+        if (overlaps)
+            return Result.Fail<AppointmentEntity>(
+                $"This time overlaps with an existing appointment for {stored.EmailProvider}.");
+
+        var embedded = provider.AppointmentEntities?.FirstOrDefault(a => a.Identifier == identifier);
+        if (embedded is null) return Result.Fail<AppointmentEntity>(notUpdated);
+
+        stored.Start = start;
+        stored.End = end;
+        if (!await bookingService.UpdateAppointmentAsync(identifier, stored))
+            return Result.Fail<AppointmentEntity>(notUpdated);
+
+        embedded.Start = start;
+        embedded.End = end;
+        return await providerService.UpdateProviderAsync(provider.Id.ToString(), provider)
+            ? Result.Ok(stored)
+            : Result.Fail<AppointmentEntity>(notUpdated);
     }
 }

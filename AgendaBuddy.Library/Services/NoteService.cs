@@ -15,7 +15,7 @@ public class NoteService(IRepository<NoteEntity> repository) : INoteService
     {
         var filter = new BsonDocument
         {
-            { "provider_email", providerEmail },
+            { "provider_email", Emails.Normalize(providerEmail) },
             { "appointment_identifier", appointmentIdentifier }
         };
         return await repository.FindAllAsync(filter);

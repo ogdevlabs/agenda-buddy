@@ -29,7 +29,7 @@ public class CustomerEntity
     [BsonElement("email")]
     [EmailAddress]
     [Required]
-    public string? Email { get; set; }
+    public string? Email { get; set => field = Emails.Normalize(value); }
 
     /// <summary>
     /// Contact number. Optional — an account is usable without one — but it is the only fallback channel a
@@ -72,7 +72,7 @@ public class CustomerEntity
     public DateTime? PrivacyAcceptedAt { get; set; }
 
     [BsonElement("subscribed_provider_collection")]
-    public List<string>? SubscribedProviderCollection { get; set; } = [];
+    public List<string>? SubscribedProviderCollection { get; set => field = Emails.NormalizeAll(value); } = [];
 
     [BsonElement("appointment_identifier_collection")]
     public List<string>? AppointmentCollection { get; set; } = [];

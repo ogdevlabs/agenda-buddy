@@ -143,8 +143,9 @@ public class TransportSecurityTest
         var warnings = SecurityFlags.DisabledControls(
             ConfigurationWith(), new StubEnvironment("Production"), includeRateLimiting: true);
 
-        Assert.Equal(2, warnings.Count);
+        Assert.Equal(3, warnings.Count);
         Assert.Contains(warnings, warning => warning.Contains("HSTS", StringComparison.Ordinal));
+        Assert.Contains(warnings, warning => warning.Contains("Forwarded headers", StringComparison.Ordinal));
         Assert.Contains(warnings, warning => warning.Contains("Rate limiting", StringComparison.Ordinal));
     }
 
@@ -175,6 +176,7 @@ public class TransportSecurityTest
         var warnings = SecurityFlags.DisabledControls(
             ConfigurationWith(
                 ($"{TransportSecurityOptions.Section}:Enabled", "true"),
+                ($"{ForwardedHeadersSettings.Section}:Enabled", "true"),
                 ("Security:RateLimiting:Enabled", "true")),
             new StubEnvironment("Production"),
             includeRateLimiting: true);
@@ -190,7 +192,8 @@ public class TransportSecurityTest
         var warnings = SecurityFlags.DisabledControls(
             ConfigurationWith(), new StubEnvironment("Production"));
 
-        Assert.Single(warnings);
-        Assert.Contains("HSTS", warnings[0], StringComparison.Ordinal);
+        Assert.Equal(2, warnings.Count);
+        Assert.Contains(warnings, warning => warning.Contains("HSTS", StringComparison.Ordinal));
+        Assert.DoesNotContain(warnings, warning => warning.Contains("Rate limiting", StringComparison.Ordinal));
     }
 }

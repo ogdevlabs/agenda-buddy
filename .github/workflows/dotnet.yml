@@ -86,7 +86,7 @@ jobs:
       integration: ${{ steps.filter.outputs.integration }}
     steps:
       - uses: actions/checkout@v7
-      - uses: dorny/paths-filter@v4
+      - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
         id: filter
         with:
           # On a pull_request these are evaluated against the whole base...HEAD diff, not the last
@@ -489,7 +489,7 @@ jobs:
           fi
 
       - name: Publish test results
-        uses: dorny/test-reporter@v3
+        uses: dorny/test-reporter@cfe4f467e06cc05e761e95598cef167f4cdde525 # v3.3.1
         if: always()
         with:
           name: .NET Tests
@@ -863,7 +863,7 @@ jobs:
         run: docker ps -a --filter "ancestor=mongo:7.0" --format '{{.ID}} {{.Status}}' || true
 
       - name: Publish integration test results
-        uses: dorny/test-reporter@v3
+        uses: dorny/test-reporter@cfe4f467e06cc05e761e95598cef167f4cdde525 # v3.3.1
         if: always()
         with:
           name: Integration Tests
@@ -909,6 +909,13 @@ jobs:
         uses: actions/setup-dotnet@v6
         with:
           dotnet-version: "10.0.401"
+
+      # setup-dotnet installs 10.0.401 but does not select it: the repo's global.json rolls forward to the
+      # latest major, and the runner image also ships a .NET 11 SDK, whose workload manifests conflict with
+      # 10.0.401's ("Workload pack ... conflicts with manifest"). Pinning here keeps the workload install and the
+      # build on the SDK the workload set was chosen for, without changing global.json for everyone else.
+      - name: Select the pinned SDK
+        run: dotnet new globaljson --sdk-version 10.0.401 --roll-forward latestPatch --force
 
       # Pinned SDK and workload set: an unpinned install takes the newest iOS SDK pack, which can
       # require an Xcode the runner image does not ship yet. Workload set 10.0.401.1 moved to the
@@ -961,7 +968,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: hashicorp/setup-terraform@v3
+      - uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3.1.2
         with:
           terraform_version: "~> 1.9"
 

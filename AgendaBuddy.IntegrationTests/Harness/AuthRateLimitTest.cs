@@ -1,5 +1,8 @@
 using System.Net;
 using System.Net.Http.Json;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.Extensions.DependencyInjection;
 using AgendaBuddy.Library.Entities;
 using MongoDB.Bson;
 using MongoDB.Driver;
@@ -67,6 +70,50 @@ public class AuthRateLimitTest(ServiceHostFixture<IdentityAnchor> host)
         await service.Database.GetCollection<CredentialEntity>("credentials")
             .Find(Builders<CredentialEntity>.Filter.Eq(credential => credential.Email, Email))
             .SingleAsync();
+
+    // Behind the ingress and the Gateway every request's peer is a proxy. Without forwarded-header processing
+    // ahead of the limiter, one client exhausting the allowance would throttle every other client too.
+    [Fact]
+    public async Task BehindAProxy_EachClientHasItsOwnAllowance()
+    {
+        var settings = new Dictionary<string, string>(LimiterOn)
+        {
+            ["Security:ForwardedHeaders:Enabled"] = "true"
+        };
+        // TestServer has no peer address, so the outermost filter gives every request the proxy's.
+        using var service = host.StartService(settings: settings, configureServices: services =>
+            services.Insert(0, ServiceDescriptor.Transient<IStartupFilter, ProxyPeerStartupFilter>()));
+        await SeedCredentialAsync(service);
+
+        async Task<HttpStatusCode> LoginFrom(string client)
+        {
+            var request = new HttpRequestMessage(HttpMethod.Post, "api/v1/auth/login") { Content = Login(WrongPassword) };
+            request.Headers.Add("X-Forwarded-For", client);
+            return (await service.Client.SendAsync(request)).StatusCode;
+        }
+
+        for (var attempt = 0; attempt < Permitted; attempt++)
+        {
+            Assert.Equal(HttpStatusCode.Unauthorized, await LoginFrom("203.0.113.1"));
+        }
+
+        Assert.Equal(HttpStatusCode.TooManyRequests, await LoginFrom("203.0.113.1"));
+        Assert.Equal(HttpStatusCode.Unauthorized, await LoginFrom("203.0.113.2"));
+    }
+
+    private sealed class ProxyPeerStartupFilter : IStartupFilter
+    {
+        public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next) =>
+            app =>
+            {
+                app.Use((context, nextMiddleware) =>
+                {
+                    context.Connection.RemoteIpAddress = IPAddress.Parse("10.0.0.5");
+                    return nextMiddleware(context);
+                });
+                next(app);
+            };
+    }
 
     [Fact]
     public async Task T101_RequestsBeyondTheAllowance_Get429WithRetryAfter()

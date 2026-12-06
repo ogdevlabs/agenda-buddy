@@ -19,6 +19,11 @@ docs {
   body is identical to the central handler's — `app.UseStatusCodePages()` normalises both to
   ProblemDetails `{type, title, status, traceId, requestId}`.
 
+  Only `firstName`, `lastName`, `phoneNumber` and `timeZoneId` are taken from the body. The stored `email`
+  is kept even if the body names another; Stripe flags, `isActive`, embedded appointments, subscribers,
+  services, professions, avatar, consent and working hours always come from the stored record (they have
+  their own routes).
+
   ⚠️ Validation runs **before** the ownership check, so an invalid body gives `400` and never reaches the
   guard. If you are testing authorization, send a valid body.
 }

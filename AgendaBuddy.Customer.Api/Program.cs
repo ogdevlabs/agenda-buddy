@@ -61,6 +61,7 @@ builder.Services.AddAntiforgery();
 // JWT Bearer authentication (reads JWT_PUBLIC_KEY env var — fails fast if absent)
 builder.Services.AddAgendaBuddyAuthentication();
 builder.Services.AddAuthorization();
+builder.Services.AddMessageRateLimiter();
 
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen();
@@ -167,6 +168,7 @@ app.UseAgendaBuddyTransportSecurity();
 app.UseAntiforgery();
 app.UseAuthentication();
 app.UseAuthorization();
+app.UseRateLimiter();
 app.UseStatusCodePages();
 
 app.MapCarter();

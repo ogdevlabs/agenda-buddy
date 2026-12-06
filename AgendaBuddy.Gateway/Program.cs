@@ -2,6 +2,7 @@ using System.Diagnostics;
 using AgendaBuddy.Gateway;
 using Yarp.ReverseProxy.Configuration;
 using Yarp.ReverseProxy.Transforms;
+using Yarp.ReverseProxy.Transforms.Builder;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -29,10 +30,19 @@ builder.Services.AddSingleton<IProxyConfigProvider, AspireServiceDiscoveryProxyC
 // gateway-destination-unreachable ProblemDetails shape (api-contracts.md §1) instead of letting YARP's
 // bare 502/504 (or the destination's own untranslated 5xx body) reach MobileApp.
 builder.Services.AddReverseProxy()
-    .AddTransforms(transformBuilderContext =>
-        transformBuilderContext.AddResponseTransform(TranslateDestinationFailureAsync));
+    .AddTransforms(ConfigureTransforms);
+
+// A small default: no JSON route needs more, and a large body is the cheapest way to tie up a destination.
+// The media upload route raises its own ceiling (GatewayLimits.RouteMaxRequestBodyBytes).
+builder.WebHost.ConfigureKestrel(kestrel =>
+    kestrel.Limits.MaxRequestBodySize = GatewayLimits.DefaultMaxRequestBodyBytes);
 
 var app = builder.Build();
+
+// First, so the headers are registered before anything can answer — the no-route fallback and the
+// destination-failure transform included. Forwarded-header processing runs ahead of even this, from
+// AddServiceDefaults' startup filter.
+app.UseGatewaySecurityHeaders();
 
 // The project-wide middleware-order convention: HSTS (under its flag) and the
 // HTTPS redirect must run BEFORE authentication, or a bearer token is parsed out of a plaintext request
@@ -74,8 +84,23 @@ static IResult HandleNoRoute(HttpContext context) =>
         type: "https://agendabuddy.dev/errors/gateway-no-route",
         title: "No backend service matches this path",
         statusCode: StatusCodes.Status404NotFound,
-        detail: $"No destination configured for '{context.Request.Path}'.",
+        detail: "No destination is configured for this path.",
         extensions: new Dictionary<string, object?> { ["requestId"] = Activity.Current?.Id });
+
+/// <summary>
+/// Every route's transforms: X-Forwarded-* are overwritten rather than appended, so a value the client sent
+/// never reaches a destination — the destination believes the last hop, and that hop is this process, which
+/// has already resolved the real client address. X-Original-* is what the forwarded-headers middleware leaves
+/// behind with the client's raw values, and is dropped for the same reason.
+/// </summary>
+static void ConfigureTransforms(TransformBuilderContext context)
+{
+    context.AddXForwarded(ForwardedTransformActions.Set);
+    context.AddRequestHeaderRemove("X-Original-For");
+    context.AddRequestHeaderRemove("X-Original-Proto");
+    context.AddRequestHeaderRemove("X-Original-Host");
+    context.AddResponseTransform(TranslateDestinationFailureAsync);
+}
 
 /// <summary>
 /// PRD AC5. YARP's default behavior when a matched destination is unreachable, times out,

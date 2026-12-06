@@ -230,4 +230,35 @@ public class CancelAppointmentCommandHandlerTest
             It.IsAny<string>(), It.IsAny<string>(), It.IsAny<AppointmentStatus>(), It.IsAny<string>()), Times.Never);
     }
 
+    /// <summary>
+    /// Somebody who is neither party is refused outright. Before, they fell through to the provider's rule — no
+    /// notice period, and the customer's payment hold released.
+    /// </summary>
+    [Fact]
+    public async Task Handle_CallerIsNeitherParty_RefusesWithoutReleasingPaymentOrCancelling()
+    {
+        var appointment = MakeAppointment(status: AppointmentStatus.Booked);
+        var payments = new Mock<IPaymentService>();
+        var bookings = new Mock<IBookingService>();
+        bookings.Setup(b => b.SearchAppointmentAsync("abc123")).ReturnsAsync(appointment);
+        var providers = new Mock<IProviderService>();
+        var eventStore = new Mock<IEventStore>();
+        var notifications = new Mock<INotificationDispatcher>();
+        var handler = new CancelAppointmentCommandHandler(
+            Mock.Of<IMediator>(), providers.Object, bookings.Object, payments.Object,
+            eventStore.Object, notifications.Object);
+
+        var result = await handler.Handle(new CancelAppointmentCommand
+        {
+            Identifier = "abc123",
+            CancelledByEmail = "stranger@example.com"
+        }, CancellationToken.None);
+
+        Assert.True(result.IsFailed);
+        payments.Verify(p => p.ReleaseOrRefundAsync(It.IsAny<string>()), Times.Never);
+        bookings.Verify(b => b.CancelAppointmentAsync(It.IsAny<string>(), It.IsAny<DateTime?>()), Times.Never);
+        notifications.Verify(n => n.DispatchAsync(It.IsAny<NotificationEntity>(), It.IsAny<CancellationToken>()),
+            Times.Never);
+        eventStore.Verify(e => e.SaveAsync(It.Is<Event>(ev => ev.Status == "Failed")), Times.Once);
+    }
 }

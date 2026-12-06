@@ -40,7 +40,6 @@ public class AuthModule : ICarterModule
                 return Results.Accepted(value: new { status = "pending_verification" });
             }
             catch (AuthValidationException ex) { return Results.BadRequest(new { error = "validation_error", message = ex.Message }); }
-            catch (ConflictException ex) { return Results.Conflict(new { error = "conflict", message = ex.Message }); }
             catch (ServiceUnavailableException ex) { return Results.Problem(detail: ex.Message, statusCode: 503, title: "service_unavailable"); }
         }).WithName("Register");
 
@@ -89,8 +88,9 @@ public class AuthModule : ICarterModule
         }).WithName("Logout");
 
         // Always 202, whether or not the address matched an account — anti-enumeration, same principle as
-        // /login's constant-time dummy hash. Unlimited, same reasoning as /refresh: it spends no BCrypt.
-        auth.MapPost("/password-reset/request", async (PasswordResetRequestRequest req, IdentityService svc) =>
+        // /login's constant-time dummy hash. Limited like login: each accepted request sends an email, so an
+        // unthrottled route lets anyone flood a victim's inbox and spend the mail provider's quota.
+        var passwordResetRequest = auth.MapPost("/password-reset/request", async (PasswordResetRequestRequest req, IdentityService svc) =>
         {
             try
             {
@@ -99,6 +99,9 @@ public class AuthModule : ICarterModule
             catch (ServiceUnavailableException ex) { return Results.Problem(detail: ex.Message, statusCode: 503, title: "service_unavailable"); }
             return Results.Accepted();
         }).WithName("RequestPasswordReset");
+
+        if (rateLimiting.Enabled)
+            passwordResetRequest.RequireRateLimiting(RateLimitingOptions.PolicyName);
 
         auth.MapPost("/password-reset/confirm", async (PasswordResetConfirmRequest req, IdentityService svc) =>
         {

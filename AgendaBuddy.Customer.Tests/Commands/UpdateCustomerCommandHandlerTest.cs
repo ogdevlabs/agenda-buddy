@@ -18,7 +18,7 @@ public class UpdateCustomerCommandHandlerTest
         var updated = Customer(CustomerEmail);
         var customerService = new Mock<ICustomerService>();
         customerService.Setup(c => c.FindCustomerAsync(It.IsAny<BsonDocument>())).ReturnsAsync(existing);
-        customerService.Setup(c => c.UpdateCustomerAsync(existing.Id.ToString(), updated)).ReturnsAsync(true);
+        customerService.Setup(c => c.UpdateCustomerAsync(existing.Id.ToString(), existing)).ReturnsAsync(true);
         var eventStore = new Mock<IEventStore>();
         var mediator = new Mock<IMediator>();
         var handler = new UpdateCustomerCommandHandler(mediator.Object, customerService.Object, eventStore.Object);
@@ -27,8 +27,7 @@ public class UpdateCustomerCommandHandlerTest
             new UpdateCustomerCommand { Email = CustomerEmail, CustomerEntity = updated }, CancellationToken.None);
 
         Assert.True(result.IsSuccess);
-        Assert.Same(updated, result.Value);
-        Assert.Equal(existing.Id, updated.Id);
+        Assert.Same(existing, result.Value);
         eventStore.Verify(e => e.SaveAsync(It.Is<Event>(ev => ev.Status == "Success" && ev.Type == "UpdateCustomerCommand")), Times.Once);
         mediator.Verify(m => m.Publish(It.IsAny<INotification>(), It.IsAny<CancellationToken>()), Times.Once);
     }
@@ -60,7 +59,7 @@ public class UpdateCustomerCommandHandlerTest
         var updated = Customer(CustomerEmail);
         var customerService = new Mock<ICustomerService>();
         customerService.Setup(c => c.FindCustomerAsync(It.IsAny<BsonDocument>())).ReturnsAsync(existing);
-        customerService.Setup(c => c.UpdateCustomerAsync(existing.Id.ToString(), updated)).ReturnsAsync(false);
+        customerService.Setup(c => c.UpdateCustomerAsync(existing.Id.ToString(), existing)).ReturnsAsync(false);
         var eventStore = new Mock<IEventStore>();
         var mediator = new Mock<IMediator>();
         var handler = new UpdateCustomerCommandHandler(mediator.Object, customerService.Object, eventStore.Object);
@@ -78,5 +77,59 @@ public class UpdateCustomerCommandHandlerTest
         var handler = new UpdateCustomerCommandHandler(Mock.Of<IMediator>(), Mock.Of<ICustomerService>(), Mock.Of<IEventStore>());
 
         await Assert.ThrowsAsync<ArgumentNullException>(() => handler.Handle(null!, CancellationToken.None));
+    }
+
+    // The body supplies the profile fields and nothing else. Everything server-owned -- the email identity,
+    // subscriptions, appointments, avatar, consent and payment details -- comes from the stored record.
+    [Fact]
+    public async Task Handle_TakesOnlyProfileFieldsFromTheBody()
+    {
+        var existing = Customer(CustomerEmail);
+        existing.Id = ObjectId.GenerateNewId();
+        existing.AvatarId = "avatar_03";
+        existing.SubscribedProviderCollection = ["real-provider@example.com"];
+        existing.AppointmentCollection = ["real-appointment"];
+        existing.StripeCustomerId = "cus_real";
+        existing.PaymentMethodLast4 = "1111";
+        existing.TermsAcceptedAt = new DateTime(2026, 9, 1, 0, 0, 0, DateTimeKind.Utc);
+
+        var body = new CustomerEntity
+        {
+            FirstName = "Grace",
+            LastName = "Hopper",
+            Email = "someone-else@example.com",
+            PhoneNumber = "+15550199",
+            AvatarId = "avatar_20",
+            SubscribedProviderCollection = ["victim-provider@example.com"],
+            AppointmentCollection = ["forged"],
+            StripeCustomerId = "cus_forged",
+            PaymentMethodLast4 = "4242",
+            TermsAcceptedAt = null,
+            PrivacyAcceptedAt = new DateTime(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc)
+        };
+        CustomerEntity? stored = null;
+        var customerService = new Mock<ICustomerService>();
+        customerService.Setup(c => c.FindCustomerAsync(It.IsAny<BsonDocument>())).ReturnsAsync(existing);
+        customerService.Setup(c => c.UpdateCustomerAsync(It.IsAny<string>(), It.IsAny<CustomerEntity>()))
+                       .Callback<string, CustomerEntity>((_, entity) => stored = entity)
+                       .ReturnsAsync(true);
+        var handler = new UpdateCustomerCommandHandler(
+            Mock.Of<IMediator>(), customerService.Object, Mock.Of<IEventStore>());
+
+        await handler.Handle(new UpdateCustomerCommand { Email = CustomerEmail, CustomerEntity = body }, CancellationToken.None);
+
+        Assert.NotNull(stored);
+        Assert.Equal("Grace", stored!.FirstName);
+        Assert.Equal("Hopper", stored.LastName);
+        Assert.Equal("+15550199", stored.PhoneNumber);
+        Assert.Equal(CustomerEmail, stored.Email);
+        Assert.Equal(existing.Id, stored.Id);
+        Assert.Equal("avatar_03", stored.AvatarId);
+        Assert.Equal(["real-provider@example.com"], stored.SubscribedProviderCollection);
+        Assert.Equal(["real-appointment"], stored.AppointmentCollection);
+        Assert.Equal("cus_real", stored.StripeCustomerId);
+        Assert.Equal("1111", stored.PaymentMethodLast4);
+        Assert.Equal(new DateTime(2026, 9, 1, 0, 0, 0, DateTimeKind.Utc), stored.TermsAcceptedAt);
+        Assert.Null(stored.PrivacyAcceptedAt);
     }
 }

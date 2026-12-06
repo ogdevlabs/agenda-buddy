@@ -35,7 +35,7 @@ public class ReportingService(IRepository<ProviderEntity> providerRepository) : 
     /// </remarks>
     public async Task<ProviderReport> GetProviderReportAsync(string providerEmail)
     {
-        var filter = new BsonDocument("email", providerEmail);
+        var filter = SupportTools<ProviderEntity>.FilterByEmail(providerEmail);
         var provider = await providerRepository.FindOneAsync(filter)
             ?? throw new KeyNotFoundException($"Provider {providerEmail} not found.");
 

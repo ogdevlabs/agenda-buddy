@@ -25,6 +25,17 @@ public class CancelAppointmentCommandHandler(
             cancellationToken);
         var appointmentEntity = await bookingService.SearchAppointmentAsync(appointmentIdentifier);
 
+        // Only a party to the STORED appointment may cancel it. Anyone else would otherwise fall through to the
+        // provider's rule below — no notice period, and the customer's payment released.
+        if (appointmentEntity is not null
+            && !string.Equals(request.CancelledByEmail, appointmentEntity.EmailCustomer, StringComparison.OrdinalIgnoreCase)
+            && !string.Equals(request.CancelledByEmail, appointmentEntity.EmailProvider, StringComparison.OrdinalIgnoreCase))
+        {
+            await AuditFailure(appointmentEntity);
+            return Result.Fail<AppointmentEntity>(
+                $"Error when trying to cancel appointment identifier: {appointmentIdentifier}");
+        }
+
         // A customer must give notice; a provider may cancel at any notice. Decided here and carried into the
         // write's own filter, never checked as a separate step -- see SearchAndCancelAppointment's remarks.
         var nowUtc = DateTime.UtcNow;

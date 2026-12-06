@@ -44,9 +44,9 @@ public static class BookingRouteBuilder
 
     /// <summary>
     /// <c>BookingModule.cs</c>'s <c>DELETE /appointments/</c> (trailing slash, no path param) — the target is
-    /// identified by the request BODY, not a route segment, and only for
-    /// <c>OwnershipGuard.AssertOwnerAny(user, appointmentEntity.EmailProvider, appointmentEntity.EmailCustomer)</c>
-    /// to check against; <c>CancelAppointmentCommand</c> itself only reads <c>Identifier</c>.
+    /// identified by the request BODY's <c>identifier</c>, not a route segment. The server authorises against the
+    /// STORED appointment's two parties, never the body's emails, which it ignores; they are still sent for
+    /// compatibility with older servers.
     /// </summary>
     public static RouteSpec CancelAppointment() => new(HttpMethod.Delete, "api/v1/booking/appointments/");
 

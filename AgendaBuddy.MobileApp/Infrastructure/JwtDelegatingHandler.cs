@@ -64,7 +64,7 @@ public class JwtDelegatingHandler : DelegatingHandler
 
         if (response.StatusCode == HttpStatusCode.Unauthorized)
         {
-            var newAccessToken = await TryRefreshTokenAsync(cancellationToken);
+            var newAccessToken = await TryRefreshTokenAsync(token, cancellationToken);
             if (newAccessToken is not null)
             {
                 response.Dispose();
@@ -114,7 +114,29 @@ public class JwtDelegatingHandler : DelegatingHandler
     /// response, or a rejected/expired/already-consumed refresh token, per its single-use
     /// semantics) — the caller falls back to reactive logout in that case.
     /// </summary>
-    private async Task<string?> TryRefreshTokenAsync(CancellationToken cancellationToken)
+    private async Task<string?> TryRefreshTokenAsync(string? rejectedAccessToken, CancellationToken cancellationToken)
+    {
+        // One refresh at a time, process-wide. A refresh token is single-use: when several requests hit the same
+        // expired access token, each would otherwise spend it, every loser would be refused and sign the user out,
+        // and the server treats a rotated-out token presented later as stolen and ends the session.
+        await RefreshGate.WaitAsync(cancellationToken);
+        try
+        {
+            var current = await _secureStorage.GetAsync(JwtKey);
+            if (!string.IsNullOrEmpty(current) && current != rejectedAccessToken)
+                return current;
+
+            return await RefreshOnceAsync(cancellationToken);
+        }
+        finally
+        {
+            RefreshGate.Release();
+        }
+    }
+
+    private static readonly SemaphoreSlim RefreshGate = new(1, 1);
+
+    private async Task<string?> RefreshOnceAsync(CancellationToken cancellationToken)
     {
         var refreshToken = await _secureStorage.GetAsync(RefreshTokenKey);
         if (string.IsNullOrEmpty(refreshToken))

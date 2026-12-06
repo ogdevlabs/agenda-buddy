@@ -68,7 +68,9 @@ public static class AuthenticationExtensions
 
                         var store = context.HttpContext.RequestServices
                             .GetRequiredService<ITokenRevocationStore>();
-                        if (await store.IsRevokedAsync(jti, issuedAt))
+                        var subject = context.Principal?.FindFirstValue(ClaimTypes.NameIdentifier)
+                                      ?? context.Principal?.FindFirstValue(JwtRegisteredClaimNames.Sub);
+                        if (await store.IsRevokedAsync(jti, issuedAt, subject))
                             context.Fail("token_revoked");
                     },
                 };

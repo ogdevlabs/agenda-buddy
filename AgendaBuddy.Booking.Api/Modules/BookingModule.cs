@@ -1,13 +1,23 @@
+using AgendaBuddy.ServiceDefaults;
 namespace AgendaBuddy.Booking.Api.Modules;
 
 public class BookingModule : ICarterModule
 {
+    /// <summary>
+    /// The public origin Stripe redirects back to after hosted payment setup — the Gateway, injected by the AppHost.
+    /// Never the request's own <c>Host</c> outside a local run: behind the Gateway that is an internal address.
+    /// </summary>
+    public const string PaymentsBaseUrlKey = "Payments:PublicBaseUrl";
+
     public void AddRoutes(IEndpointRouteBuilder app)
     {
         var booking = app.MapGroup("api/v1/booking")
             .WithTags("BookingAPI")
             .WithOpenApi()
             .AddEndpointFilter<ProblemDetailsServiceEndpointFilter>();
+
+        const string ProviderRole = "Provider";
+        const string CustomerRole = "Customer";
 
         booking.MapPost("/appointments",
                 async Task<Results<ValidationProblem, ForbidHttpResult, Created<DataResponse<AppointmentEntity>>, BadRequest<DataResponse<AppointmentEntity>>>> (
@@ -25,15 +35,20 @@ public class BookingModule : ICarterModule
                         return TypedResults.ValidationProblem(
                             validationResult.MessageMap.ToDictionary(kv => kv.Key, kv => kv.Value.ToArray()));
 
-                    // Either the provider or customer booking on behalf of themselves
-                    try { OwnershipGuard.AssertOwnerAny(user, appointmentEntity.EmailProvider, appointmentEntity.EmailCustomer); }
-                    catch (ForbiddenException) { return TypedResults.Forbid(); }
+                    // A customer books for themselves, or a provider books a client onto their own calendar. The
+                    // role has to match the side of the appointment the caller claims to be, or a provider could
+                    // book as somebody's customer and a customer could fill a provider's calendar as its owner.
+                    var bookingAsCustomer = OwnershipGuard.IsOwner(user, appointmentEntity.EmailCustomer)
+                                            && user.IsInRole(CustomerRole);
+                    var bookingAsProvider = OwnershipGuard.IsOwner(user, appointmentEntity.EmailProvider)
+                                            && user.IsInRole(ProviderRole);
+                    if (!bookingAsCustomer && !bookingAsProvider) return TypedResults.Forbid();
 
                     var result = await mediator.Send(new BookAppointmentCommand { AppointmentEntity = appointmentEntity },
                         cancellationToken);
 
                     if (result.IsSuccess)
-                        return TypedResults.Created($"/api/v1/appointments/{appointmentEntity.Identifier}",
+                        return TypedResults.Created($"/api/v1/appointments/{result.Value.Identifier}",
                             DataResponse<AppointmentEntity>.Ok(result.Value));
                     return TypedResults.BadRequest(
                         DataResponse<AppointmentEntity>.Fail(result.Errors.Select(e => e.Message)));
@@ -46,15 +61,25 @@ public class BookingModule : ICarterModule
                     IMediator mediator,
                     ClaimsPrincipal user,
                     AppointmentEntity appointmentEntity,
+                    BookingService bookingService,
                     CancellationToken cancellationToken) =>
                 {
                     if (!MiniValidator.TryValidate(appointmentEntity, out var errors))
                         return TypedResults.ValidationProblem(errors);
 
-                    try { OwnershipGuard.AssertOwnerAny(user, appointmentEntity.EmailProvider, appointmentEntity.EmailCustomer); }
-                    catch (ForbiddenException) { return TypedResults.Forbid(); }
+                    // Authorised against the STORED appointment; the body's participant emails are not consulted.
+                    // Only its provider may move it — a customer asks through reschedule-request. An unknown
+                    // identifier answers exactly as a foreign one does.
+                    var stored = await bookingService.SearchAppointmentAsync(appointmentEntity.Identifier);
+                    if (stored is null || !OwnershipGuard.IsOwner(user, stored.EmailProvider))
+                        return TypedResults.Forbid();
 
-                    var result = await mediator.Send(new UpdateAppointmentCommand { AppointmentEntity = appointmentEntity },
+                    var result = await mediator.Send(
+                        new UpdateAppointmentCommand
+                        {
+                            AppointmentEntity = appointmentEntity,
+                            RequestedByEmail = stored.EmailProvider
+                        },
                         cancellationToken);
 
                     if (result.IsSuccess)
@@ -71,13 +96,17 @@ public class BookingModule : ICarterModule
                     IMediator mediator,
                     ClaimsPrincipal user,
                     [FromBody] AppointmentEntity appointmentEntity,
+                    BookingService bookingService,
                     CancellationToken cancellationToken) =>
                 {
                     if (!MiniValidator.TryValidate(appointmentEntity, out var errors))
                         return TypedResults.ValidationProblem(errors);
 
-                    try { OwnershipGuard.AssertOwnerAny(user, appointmentEntity.EmailProvider, appointmentEntity.EmailCustomer); }
-                    catch (ForbiddenException) { return TypedResults.Forbid(); }
+                    // Authorised against the STORED appointment. The body's participant emails are ignored: a
+                    // caller who named themselves there could otherwise cancel anybody's appointment by
+                    // identifier. An unknown identifier answers exactly as a foreign one does.
+                    if (!IsParticipant(user, await bookingService.SearchAppointmentAsync(appointmentEntity.Identifier)))
+                        return TypedResults.Forbid();
 
                     // From the TOKEN, never the body. It selects the rule that applies — a customer must give
                     // 24 hours' notice, a provider may cancel at any notice — so a caller who could name it could
@@ -105,9 +134,6 @@ public class BookingModule : ICarterModule
 
         // ── Appointment status, session notes, payments ───────────────────────────────────────────
         //
-        const string ProviderRole = "Provider";
-        const string CustomerRole = "Customer";
-        //
         // Every route here is authenticated, ownership-guarded, and role-checked
         // where a role distinction exists — five routes in this solution once returned PII to anonymous
         // callers, and the fix was a guard on every route.
@@ -129,7 +155,8 @@ public class BookingModule : ICarterModule
             .RequireAuthorization();
 
         booking.MapPost("/payments/customer/setup",
-            async (ClaimsPrincipal user, HttpRequest request, PaymentAccountService paymentAccounts) =>
+            async (ClaimsPrincipal user, HttpRequest request, PaymentAccountService paymentAccounts,
+                IConfiguration configuration, IHostEnvironment environment) =>
                 {
                     try { OwnershipGuard.AssertRole(user, CustomerRole); }
                     catch (ForbiddenException) { return Results.Forbid(); }
@@ -137,7 +164,14 @@ public class BookingModule : ICarterModule
                     var email = OwnershipGuard.ResolveCallerEmail(user);
                     if (email is null) return Results.Forbid();
 
-                    var publicOrigin = $"{request.Scheme}://{request.Host}";
+                    var publicOrigin = PublicBaseUrl.Resolve(configuration, environment, request, PaymentsBaseUrlKey);
+                    if (publicOrigin is null)
+                    {
+                        return Results.Problem(
+                            detail: "Payment setup is not configured on this server.",
+                            statusCode: StatusCodes.Status503ServiceUnavailable,
+                            title: "payment_setup_unavailable");
+                    }
                     var successUrl = $"{publicOrigin}/api/v1/payments/customer/return"
                         + "?session_id={CHECKOUT_SESSION_ID}";
                     var cancelUrl = $"{publicOrigin}/api/v1/payments/customer/cancel";
@@ -173,7 +207,8 @@ public class BookingModule : ICarterModule
             .RequireAuthorization();
 
         booking.MapPost("/payments/provider/onboarding",
-            async (ClaimsPrincipal user, HttpRequest request, PaymentAccountService paymentAccounts) =>
+            async (ClaimsPrincipal user, HttpRequest request, PaymentAccountService paymentAccounts,
+                IConfiguration configuration, IHostEnvironment environment) =>
                 {
                     try { OwnershipGuard.AssertRole(user, ProviderRole); }
                     catch (ForbiddenException) { return Results.Forbid(); }
@@ -181,7 +216,14 @@ public class BookingModule : ICarterModule
                     var email = OwnershipGuard.ResolveCallerEmail(user);
                     if (email is null) return Results.Forbid();
 
-                    var publicOrigin = $"{request.Scheme}://{request.Host}";
+                    var publicOrigin = PublicBaseUrl.Resolve(configuration, environment, request, PaymentsBaseUrlKey);
+                    if (publicOrigin is null)
+                    {
+                        return Results.Problem(
+                            detail: "Payment setup is not configured on this server.",
+                            statusCode: StatusCodes.Status503ServiceUnavailable,
+                            title: "payment_setup_unavailable");
+                    }
                     var returnUrl = $"{publicOrigin}/api/v1/payments/provider/return";
                     var refreshUrl = $"{publicOrigin}/api/v1/payments/provider/refresh";
                     try
@@ -220,23 +262,17 @@ public class BookingModule : ICarterModule
                         return TypedResults.BadRequest("status must be one of: Booked, Completed.");
                     }
 
+                    // A third party gets the same 404 as an unknown identifier, so this route cannot be used to
+                    // learn which appointments exist.
                     var appointment = await bookingService.SearchAppointmentAsync(identifier);
-                    if (appointment is null) return TypedResults.NotFound();
+                    if (!IsParticipant(user, appointment)) return TypedResults.NotFound();
 
                     // Only the PROVIDER may move an appointment out of Requested. Booking is the provider
                     // accepting the request, and completing is a claim about work delivered — neither is
                     // something the requesting customer can assert about the other party. A customer could
                     // previously promote their own request straight to Booked, which made "Booked" mean
                     // nothing: it no longer distinguished an accepted session from a pending one.
-                    //
-                    // Both participants are still asserted first, so a third party gets 403 rather than a
-                    // response that reveals the appointment exists.
-                    try
-                    {
-                        OwnershipGuard.AssertOwnerAny(user, appointment.EmailProvider, appointment.EmailCustomer);
-                        OwnershipGuard.AssertOwner(user, appointment.EmailProvider);
-                    }
-                    catch (ForbiddenException) { return TypedResults.Forbid(); }
+                    if (!OwnershipGuard.IsOwner(user, appointment!.EmailProvider)) return TypedResults.Forbid();
 
                     try
                     {
@@ -285,17 +321,10 @@ public class BookingModule : ICarterModule
                     if (request is null || request.NewStartUtc == default)
                         return TypedResults.BadRequest("newStartUtc is required.");
 
+                    // A third party gets the same 404 as an unknown identifier; then the provider specifically.
                     var appointment = await bookingService.SearchAppointmentAsync(identifier);
-                    if (appointment is null) return TypedResults.NotFound();
-
-                    // Both participants first, so a third party gets 403 rather than a response that
-                    // reveals the appointment exists; then the provider specifically.
-                    try
-                    {
-                        OwnershipGuard.AssertOwnerAny(user, appointment.EmailProvider, appointment.EmailCustomer);
-                        OwnershipGuard.AssertOwner(user, appointment.EmailProvider);
-                    }
-                    catch (ForbiddenException) { return TypedResults.Forbid(); }
+                    if (!IsParticipant(user, appointment)) return TypedResults.NotFound();
+                    if (!OwnershipGuard.IsOwner(user, appointment!.EmailProvider)) return TypedResults.Forbid();
 
                     var result = await mediator.Send(
                         new RescheduleAppointmentCommand
@@ -331,10 +360,7 @@ public class BookingModule : ICarterModule
                         return TypedResults.BadRequest("newStartUtc is required.");
 
                     var appointment = await bookingService.SearchAppointmentAsync(identifier);
-                    if (appointment is null) return TypedResults.NotFound();
-
-                    try { OwnershipGuard.AssertOwnerAny(user, appointment.EmailProvider, appointment.EmailCustomer); }
-                    catch (ForbiddenException) { return TypedResults.Forbid(); }
+                    if (!IsParticipant(user, appointment)) return TypedResults.NotFound();
 
                     // Whoever is asking is taken from the token, not the body: it decides who owes the
                     // answer, and a caller who could name it could make the other party's request for them.
@@ -372,10 +398,7 @@ public class BookingModule : ICarterModule
                     if (request is null) return TypedResults.BadRequest("approve is required.");
 
                     var appointment = await bookingService.SearchAppointmentAsync(identifier);
-                    if (appointment is null) return TypedResults.NotFound();
-
-                    try { OwnershipGuard.AssertOwnerAny(user, appointment.EmailProvider, appointment.EmailCustomer); }
-                    catch (ForbiddenException) { return TypedResults.Forbid(); }
+                    if (!IsParticipant(user, appointment)) return TypedResults.NotFound();
 
                     var answeredBy = OwnershipGuard.ResolveCallerEmail(user);
                     if (answeredBy is null) return TypedResults.Forbid();
@@ -528,16 +551,18 @@ public class BookingModule : ICarterModule
                     BookingService bookingService, IMediator mediator, CancellationToken cancellationToken) =>
                 {
                     var appointment = await bookingService.SearchAppointmentAsync(identifier);
-                    if (appointment is null) return TypedResults.NotFound();
+                    if (!IsParticipant(user, appointment)) return TypedResults.NotFound();
 
-                    try { OwnershipGuard.AssertOwnerAny(user, appointment.EmailProvider, appointment.EmailCustomer); }
-                    catch (ForbiddenException) { return TypedResults.Forbid(); }
-
-                    // 404 is safe here: the caller has already proven they are a participant in this appointment.
+                    // A third party was already answered 404 above, the same as an unknown identifier.
                     var result = await mediator.Send(new GetAppointmentPaymentQuery { Identifier = identifier }, cancellationToken);
                     return result.IsFailed ? TypedResults.NotFound() : TypedResults.Ok(DataResponse<PaymentEntity>.Ok(result.Value));
                 })
             .WithName("GetAppointmentPayment")
             .RequireAuthorization();
     }
+
+    private static bool IsParticipant(ClaimsPrincipal user, AppointmentEntity? appointment) =>
+        appointment is not null
+        && (OwnershipGuard.IsOwner(user, appointment.EmailProvider)
+            || OwnershipGuard.IsOwner(user, appointment.EmailCustomer));
 }

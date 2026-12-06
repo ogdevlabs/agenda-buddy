@@ -110,6 +110,14 @@ public static class SecurityFlags
                 + "HTTP once will keep doing so.");
         }
 
+        if (!ForwardedHeadersSettings.Enabled(configuration))
+        {
+            warnings.Add(
+                $"Forwarded headers are OFF: set {ForwardedHeadersSettings.Section}:Enabled=true. Behind a "
+                + "proxy every caller shares the proxy's address, so a per-IP limiter is one global bucket, "
+                + "and a TLS-terminating ingress makes every request look like plain HTTP, so HSTS is never sent.");
+        }
+
         if (includeRateLimiting && !RateLimitingEnabled(configuration))
         {
             warnings.Add(

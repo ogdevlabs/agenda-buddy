@@ -24,8 +24,11 @@ docs {
   table. The per-IP BCrypt limiter reduces request volume when enabled; it does not establish authorization.
   **Pagination bounds the response, not the extraction.**
 
-  ⚠️ **Known limitation, accepted:** this still returns *full* `CustomerEntity` records — including
-  `subscribedProviderCollection` and `appointmentCollection`, i.e. the customer↔provider relationship
-  graph. Owner-scoping to your own subscribed customers is the stronger fix and is deferred to F-021/F-024.
-  This is the one exposure class F-016 closed for providers but not for customers.
+  **The role is not the boundary — it is self-assignable at registration.** The page is scoped to the
+  caller's own related customers (those subscribed to them, plus their appointment counterparties) and each
+  row is a `CustomerContact`: `id`, `firstName`, `lastName`, `email`, `avatarId`, and
+  `subscribedProviderCollection` holding **at most the caller's own address** (present when that customer
+  subscribes to them — what the Message button is gated on). No phone number, Stripe id, payment method,
+  consent timestamp, appointment list or other subscription is ever returned. A newly registered provider
+  with no subscribers gets an empty page. Not cached: the page is per-provider.
 }

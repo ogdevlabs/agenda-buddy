@@ -15,6 +15,9 @@ body:json {
   }
 }
 docs {
-  Requires the `Customer` role and an `email` matching the caller's `sub` claim. Profile creation writes
-  MongoDB and dispatches through MediatR in-process; it has no broker or topic-creation dependency.
+  Requires the `Customer` role and an `email` matching the caller's `sub` claim — `403` otherwise. Only
+  `firstName`, `lastName`, `email`, `phoneNumber` and `avatarId` are read from the body; subscriptions,
+  appointments, Stripe/payment fields and consent timestamps are reset whatever is sent (each has its own
+  write path). Profile creation writes MongoDB and dispatches through MediatR in-process; it has no broker or
+  topic-creation dependency.
 }

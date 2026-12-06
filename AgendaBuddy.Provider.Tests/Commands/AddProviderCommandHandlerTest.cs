@@ -22,7 +22,7 @@ public class AddProviderCommandHandlerTest
         var result = await handler.Handle(new AddProviderCommand { ProviderEntity = provider }, CancellationToken.None);
 
         Assert.True(result.IsSuccess);
-        providerService.Verify(p => p.AddProviderAsync(provider), Times.Once);
+        providerService.Verify(p => p.AddProviderAsync(It.Is<ProviderEntity>(stored => stored.Email == provider.Email)), Times.Once);
         eventStore.Verify(e => e.SaveAsync(It.Is<Event>(ev => ev.Status == "Success" && ev.Type == "AddProviderCommand")), Times.Once);
         mediator.Verify(m => m.Publish(It.IsAny<INotification>(), It.IsAny<CancellationToken>()), Times.Once);
     }
@@ -106,7 +106,7 @@ public class AddProviderCommandHandlerTest
         var result = await handler.Handle(new AddProviderCommand { ProviderEntity = second }, CancellationToken.None);
 
         Assert.True(result.IsSuccess);
-        providerService.Verify(p => p.AddProviderAsync(second), Times.Once);
+        providerService.Verify(p => p.AddProviderAsync(It.Is<ProviderEntity>(stored => stored.Email == second.Email)), Times.Once);
     }
 
     [Fact]
@@ -132,9 +132,9 @@ public class AddProviderCommandHandlerTest
         var handler = new AddProviderCommandHandler(
             Mock.Of<IMediator>(), providerService.Object, Mock.Of<IEventStore>());
 
-        await handler.Handle(new AddProviderCommand { ProviderEntity = provider }, CancellationToken.None);
+        var result = await handler.Handle(new AddProviderCommand { ProviderEntity = provider }, CancellationToken.None);
 
-        Assert.Contains(provider.AvatarId, AvatarCatalog.Ids);
+        Assert.Contains(result.Value.AvatarId, AvatarCatalog.Ids);
     }
 
     // A caller that chose one has chosen deliberately; creation must not overwrite it.
@@ -148,9 +148,9 @@ public class AddProviderCommandHandlerTest
         var handler = new AddProviderCommandHandler(
             Mock.Of<IMediator>(), providerService.Object, Mock.Of<IEventStore>());
 
-        await handler.Handle(new AddProviderCommand { ProviderEntity = provider }, CancellationToken.None);
+        var result = await handler.Handle(new AddProviderCommand { ProviderEntity = provider }, CancellationToken.None);
 
-        Assert.Equal("avatar_11", provider.AvatarId);
+        Assert.Equal("avatar_11", result.Value.AvatarId);
     }
 
     // An id this build does not ship is replaced rather than stored, so the client is never asked for a
@@ -165,9 +165,58 @@ public class AddProviderCommandHandlerTest
         var handler = new AddProviderCommandHandler(
             Mock.Of<IMediator>(), providerService.Object, Mock.Of<IEventStore>());
 
-        await handler.Handle(new AddProviderCommand { ProviderEntity = provider }, CancellationToken.None);
+        var result = await handler.Handle(new AddProviderCommand { ProviderEntity = provider }, CancellationToken.None);
 
-        Assert.NotEqual("avatar_99", provider.AvatarId);
-        Assert.Contains(provider.AvatarId, AvatarCatalog.Ids);
+        Assert.NotEqual("avatar_99", result.Value.AvatarId);
+        Assert.Contains(result.Value.AvatarId, AvatarCatalog.Ids);
+    }
+
+    // Only names, phone, avatar and time zone come from the body; payment readiness, the appointment book, the
+    // subscriber list, services, professions, hours, consent and is_active each have their own write path.
+    [Fact]
+    public async Task Handle_StoresOnlyTheAllowlistedFields()
+    {
+        var forged = Provider();
+        forged.PhoneNumber = "+15550100";
+        forged.TimeZoneId = "America/Mexico_City";
+        forged.StripeConnectedAccountId = "acct_forged";
+        forged.StripeChargesEnabled = true;
+        forged.StripePayoutsEnabled = true;
+        forged.IsActive = false;
+        forged.SubscribedCustomerCollection = ["victim@example.com"];
+        forged.AppointmentEntities =
+        [
+            new AppointmentEntity { Identifier = "forged", EmailCustomer = "victim@example.com", EmailProvider = forged.Email }
+        ];
+        forged.ServiceEntities = [new ServiceEntity { Name = "Forged" }];
+        forged.Professions = ["Forged"];
+        forged.WorkDayStartHour = 1;
+        forged.WorkDayEndHour = 23;
+        forged.TermsAcceptedAt = new DateTime(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        ProviderEntity? stored = null;
+        var providerService = new Mock<IProviderService>();
+        providerService.Setup(c => c.FindProvidersAsync(It.IsAny<BsonDocument>())).ReturnsAsync((ProviderEntity)null!);
+        providerService.Setup(c => c.AddProviderAsync(It.IsAny<ProviderEntity>()))
+                       .Callback<ProviderEntity>(entity => stored = entity);
+        var handler = new AddProviderCommandHandler(
+            Mock.Of<IMediator>(), providerService.Object, Mock.Of<IEventStore>());
+
+        await handler.Handle(new AddProviderCommand { ProviderEntity = forged }, CancellationToken.None);
+
+        Assert.NotNull(stored);
+        Assert.Equal(forged.Email, stored!.Email);
+        Assert.Equal("+15550100", stored.PhoneNumber);
+        Assert.Equal("America/Mexico_City", stored.TimeZoneId);
+        Assert.Null(stored.StripeConnectedAccountId);
+        Assert.False(stored.StripeChargesEnabled);
+        Assert.False(stored.StripePayoutsEnabled);
+        Assert.True(stored.IsActive);
+        Assert.Empty(stored.SubscribedCustomerCollection);
+        Assert.Empty(stored.AppointmentEntities);
+        Assert.Empty(stored.ServiceEntities);
+        Assert.Empty(stored.Professions);
+        Assert.Null(stored.WorkDayStartHour);
+        Assert.Null(stored.WorkDayEndHour);
+        Assert.Null(stored.TermsAcceptedAt);
     }
 }

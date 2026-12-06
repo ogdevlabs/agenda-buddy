@@ -31,11 +31,14 @@ public class UpdateCustomerCommandHandler(
             return Result.Fail<CustomerEntity>($"No customer found with email {request.Email}");
         }
 
-        request.CustomerEntity.Id = customer.Id;
-        request.CustomerEntity.SubscribedProviderCollection = customer.SubscribedProviderCollection;
-        request.CustomerEntity.AppointmentCollection = customer.AppointmentCollection;
+        // Only the profile fields are taken from the body; everything else is the stored record's. The email is
+        // the identity every route authorises against, and subscriptions, appointments, avatar, consent and
+        // payment details each have their own write path.
+        customer.FirstName = request.CustomerEntity.FirstName;
+        customer.LastName = request.CustomerEntity.LastName;
+        customer.PhoneNumber = request.CustomerEntity.PhoneNumber;
 
-        var updateResult = await customerService.UpdateCustomerAsync(customer.Id.ToString(), request.CustomerEntity);
+        var updateResult = await customerService.UpdateCustomerAsync(customer.Id.ToString(), customer);
         if (!updateResult)
         {
             // Pre-existing gap, preserved: no audit write on this branch, unlike the "record not found"
@@ -50,8 +53,8 @@ public class UpdateCustomerCommandHandler(
             TimeStamp = DateTime.UtcNow,
             Status = "Success",
             Type = nameof(UpdateCustomerCommand),
-            Data = JsonSerializer.Serialize(request.CustomerEntity)
+            Data = JsonSerializer.Serialize(customer)
         });
-        return Result.Ok(request.CustomerEntity);
+        return Result.Ok(customer);
     }
 }

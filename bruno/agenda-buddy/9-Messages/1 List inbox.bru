@@ -7,6 +7,9 @@ get {
   url: {{gatewayUrl}}/api/v1/messages
   body: none
 }
+params:query {
+  ~limit: 200
+}
 docs {
   Every message the caller is a **party to — sent as well as received**, scoped to the
   `NameIdentifier` claim. There is no address in the request, so nothing here can be pointed at
@@ -20,6 +23,10 @@ docs {
   The body is a flat `MessageEntity` array — `id`, `senderEmail`, `recipientEmail`, `body`, `sentAt`,
   `isRead`, `threadId` — **one entry per message, not per thread**. Grouping into conversations is the
   client's job (`MessagingApiService.GroupIntoThreads`); there is no per-thread summary route.
+
+  **Bounded:** the newest `limit` messages (default and maximum **200**), returned oldest first. `limit` is
+  clamped, never rejected — `0`, negative or absent means the default. Past 200 messages the oldest
+  conversations drop off the list.
 
   `threadId` is derived server-side as the two addresses sorted and joined with `::`, so it is stable
   whichever party sends first.

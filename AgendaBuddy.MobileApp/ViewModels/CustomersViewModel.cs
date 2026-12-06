@@ -196,10 +196,9 @@ public partial class CustomersViewModel : ObservableObject
             {
                 var customers = await _customerApiService.GetCustomersAsync();
 
-                // GET /api/v1/customers is a Provider-role-gated paged read of the WHOLE customer table
-                // (ADR-026) — not this provider's own subscribers. Messaging is only permitted along a
-                // subscription, so the button is gated per row rather than granted to every row: offering it on
-                // a stranger produced a 403 the client then reported as a connection failure.
+                // GET /api/v1/customers returns this provider's own clients — subscribers and customers they share
+                // an appointment with. Messaging is only permitted along a subscription, so the button is gated per
+                // row: a client who booked once but never subscribed answers 403 to a message.
                 //
                 // Read off the row itself, so the gate is exactly as fresh as the card it sits on.
                 foreach (var customer in customers)

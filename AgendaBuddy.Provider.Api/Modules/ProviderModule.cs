@@ -48,7 +48,7 @@ public class ProviderModule : ICarterModule
                     // what the directory reads, the unfiltered one is the route's default.
                     await cache.RemoveAsync("providers-p1-s25-bTrue", cancellationToken);
                     await cache.RemoveAsync("providers-p1-s25-bFalse", cancellationToken);
-                    return TypedResults.Created($"/api/v1/providers/{providerEntity.Id}", DataResponse<ProviderEntity>.Ok(result.Value));
+                    return TypedResults.Created($"/api/v1/providers/{result.Value.Id}", DataResponse<ProviderEntity>.Ok(result.Value));
                 }
 
                 return TypedResults.ValidationProblem(GenerateErrorMessage(
@@ -120,7 +120,7 @@ public class ProviderModule : ICarterModule
             IDistributedCache cache,
             CancellationToken cancellationToken) =>
         {
-            var key = $"providers-{email}";
+            var key = $"providers-{Emails.Normalize(email)}";
 
             var providerEntity = await cache.GetOrCreateAsync(key, async token =>
             {
@@ -169,7 +169,7 @@ public class ProviderModule : ICarterModule
                 // agenda-buddy-xrw: the 5-minute cache-aside TTL on GET /{email} was never invalidated
                 // on write, so a provider saving their own profile (EditProfileViewModel.SaveAsync)
                 // couldn't see the change reflected back for up to 5 minutes.
-                await cache.RemoveAsync($"providers-{email}", cancellationToken);
+                await cache.RemoveAsync($"providers-{Emails.Normalize(email)}", cancellationToken);
                 return TypedResults.Accepted("api/v1/providers", DataResponse<ProviderEntity>.Ok(result.Value));
             }
 
@@ -210,7 +210,7 @@ public class ProviderModule : ICarterModule
 
             // Same reason as the PUT above: the cache-aside read of GET /{email} is not invalidated on
             // write, so without this the provider would not see their own new hours for up to 5 minutes.
-            await cache.RemoveAsync($"providers-{email}", cancellationToken);
+            await cache.RemoveAsync($"providers-{Emails.Normalize(email)}", cancellationToken);
             return TypedResults.Ok(DataResponse<ProviderEntity>.Ok(result.Value));
         })
         .WithName("SetProviderWorkHours")
@@ -258,7 +258,7 @@ public class ProviderModule : ICarterModule
 
             // The cache-aside read of GET /{email} is not invalidated on write, so without this the provider
             // would not see their own new week for up to 5 minutes.
-            await cache.RemoveAsync($"providers-{email}", cancellationToken);
+            await cache.RemoveAsync($"providers-{Emails.Normalize(email)}", cancellationToken);
             return TypedResults.Ok(DataResponse<ProviderEntity>.Ok(result.Value));
         })
         .WithName("SetProviderWorkWeek")
@@ -327,7 +327,7 @@ public class ProviderModule : ICarterModule
                     if (!result.IsSuccess)
                         return TypedResults.NotFound();
 
-                    await cache.RemoveAsync($"providers-{email}", cancellationToken);
+                    await cache.RemoveAsync($"providers-{Emails.Normalize(email)}", cancellationToken);
                     return TypedResults.Accepted($"/api/v1/providers/{email}", DataResponse<ProviderEntity>.Ok(result.Value));
                 })
             .WithName("DeactivateProvider")
@@ -359,7 +359,7 @@ public class ProviderModule : ICarterModule
 
                 if (result.IsSuccess)
                 {
-                    await cache.RemoveAsync($"providers-{email}", cancellationToken);
+                    await cache.RemoveAsync($"providers-{Emails.Normalize(email)}", cancellationToken);
                     return TypedResults.Ok(DataResponse<ProviderEntity>.Ok(result.Value));
                 }
 
@@ -397,7 +397,7 @@ public class ProviderModule : ICarterModule
                 if (!result.IsSuccess)
                     return TypedResults.NotFound();
 
-                await cache.RemoveAsync($"providers-{email}", cancellationToken);
+                await cache.RemoveAsync($"providers-{Emails.Normalize(email)}", cancellationToken);
                 return TypedResults.Ok(DataResponse<ProviderEntity>.Ok(result.Value));
             })
             .WithName("SetProviderConsent")
@@ -432,7 +432,7 @@ public class ProviderModule : ICarterModule
 
                 // The cached read outlives the document by up to five minutes otherwise, so a client that
                 // re-read its own profile straight after deleting it would be served the deleted copy.
-                await cache.RemoveAsync($"providers-{email}", cancellationToken);
+                await cache.RemoveAsync($"providers-{Emails.Normalize(email)}", cancellationToken);
                 return TypedResults.NoContent();
             })
             .WithName("DeleteProviderAccount")

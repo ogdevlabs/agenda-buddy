@@ -240,7 +240,13 @@ public class InMemoryCredentialRepository : IRepository<CredentialEntity>
                         // MongoDB stores milliseconds, so a round trip through BSON truncates. Faithful
                         // to the real driver on purpose: a test asserting sub-millisecond equality
                         // should fail here too, not only against a container.
-                        Expiry = value.AsBsonDocument["expiry"].ToUniversalTime()
+                        Expiry = value.AsBsonDocument["expiry"].ToUniversalTime(),
+                        PreviousHash = value.AsBsonDocument.TryGetValue("previous_hash", out var previous)
+                            ? previous.AsString
+                            : null,
+                        RotatedAt = value.AsBsonDocument.TryGetValue("rotated_at", out var rotatedAt)
+                            ? rotatedAt.ToUniversalTime()
+                            : null
                     };
                 break;
             case "reset_token":
@@ -297,6 +303,12 @@ public class InMemoryCredentialRepository : IRepository<CredentialEntity>
 
     private static void Increment(CredentialEntity entity, string field, int by)
     {
+        if (field == "email_verification_token.code_attempts" && entity.EmailVerificationToken is not null)
+        {
+            entity.EmailVerificationToken.CodeAttempts += by;
+            return;
+        }
+
         if (field != "failed_attempts")
             throw new NotSupportedException($"$inc on unmapped field '{field}'.");
 
@@ -334,12 +346,15 @@ public class InMemoryCredentialRepository : IRepository<CredentialEntity>
             "email_verified" => Compare(e.EmailVerified, condition),
             "refresh_token.hash" => Compare(e.RefreshToken?.Hash, condition),
             "refresh_token.expiry" => Compare(e.RefreshToken?.Expiry, condition),
+            "refresh_token.previous_hash" => Compare(e.RefreshToken?.PreviousHash, condition),
+            "refresh_token.rotated_at" => Compare(e.RefreshToken?.RotatedAt, condition),
             "reset_token.hash" => Compare(e.ResetToken?.Hash, condition),
             "reset_token.expiry" => Compare(e.ResetToken?.Expiry, condition),
             "email_verification_token.hash" => Compare(e.EmailVerificationToken?.Hash, condition),
             "email_verification_token.code_hash" => Compare(e.EmailVerificationToken?.CodeHash, condition),
             "email_verification_token.code_expiry" => Compare(e.EmailVerificationToken?.CodeExpiry, condition),
             "email_verification_token.expiry" => Compare(e.EmailVerificationToken?.Expiry, condition),
+            "email_verification_token.code_attempts" => Compare(e.EmailVerificationToken?.CodeAttempts ?? 0, condition),
             "failed_attempts" => Compare(e.FailedAttempts, condition),
             "lock_until" => Compare(e.LockUntil, condition),
             _ => throw new NotSupportedException(
@@ -359,6 +374,12 @@ public class InMemoryCredentialRepository : IRepository<CredentialEntity>
 
         foreach (var op in condition.AsBsonDocument)
         {
+            if (op.Name == "$not")
+            {
+                if (Compare(actual, op.Value)) return false;
+                continue;
+            }
+
             var expected = op.Value.ToInt32();
             var satisfied = op.Name switch
             {

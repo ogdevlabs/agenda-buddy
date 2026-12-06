@@ -21,6 +21,11 @@ namespace AgendaBuddy.Library.Services;
 /// scrubbed rows no longer matching the real address. The reverse order would leave orphaned rows still carrying
 /// the address with no profile to drive a retry from.
 /// </para>
+/// <para>
+/// <b>Every match is case-insensitive</b> (<see cref="Emails.AnyCase"/>, an escaped anchored regex), unlike every
+/// other lookup, which relies on stored addresses being normalised. Rows written before normalisation can hold
+/// the address in any casing, and an erasure that misses one has not erased the person.
+/// </para>
 /// </remarks>
 public class AccountErasureService(
     IRepository<CustomerEntity> customers,
@@ -55,21 +60,21 @@ public class AccountErasureService(
         // The inbox is the account's own, so it goes rather than being anonymised — a scrubbed notification is
         // a row nobody can ever read addressed to nobody.
         var notificationsDeleted = await notifications.DeleteManyAsync(
-            new BsonDocument("recipient_email", email));
+            new BsonDocument("recipient_email", Emails.AnyCase(email)));
 
         var deviceTokensDeleted = await deviceTokens.DeleteManyAsync(
-            new BsonDocument("user_email", email));
+            new BsonDocument("user_email", Emails.AnyCase(email)));
 
         // Read the identifiers BEFORE the scrub, because they are the only handle on the provider's embedded
         // copies once the address is gone from the canonical rows.
-        var identifiers = (await appointments.FindAllAsync(new BsonDocument("email_customer", email)))
+        var identifiers = (await appointments.FindAllAsync(new BsonDocument("email_customer", Emails.AnyCase(email))))
             .Select(appointment => appointment.Identifier)
             .Where(identifier => !string.IsNullOrWhiteSpace(identifier))
             .Distinct()
             .ToList();
 
         var appointmentsAnonymised = await appointments.UpdateManyAsync(
-            new BsonDocument("email_customer", email),
+            new BsonDocument("email_customer", Emails.AnyCase(email)),
             new BsonDocument("$set", new BsonDocument("email_customer", tombstone)));
 
         var embeddedAnonymised = await AnonymiseEmbeddedAppointmentsAsync(identifiers, tombstone);
@@ -77,25 +82,27 @@ public class AccountErasureService(
         var messagesAnonymised = await AnonymiseMessagesAsync(email, tombstone);
 
         var paymentsAnonymised = await payments.UpdateManyAsync(
-            new BsonDocument("customer_email", email),
+            new BsonDocument("customer_email", Emails.AnyCase(email)),
             new BsonDocument("$set", new BsonDocument("customer_email", tombstone)));
 
         // $pull rather than a tombstone: a subscription is a live relationship, not a historical record, and a
         // provider's client list should not grow a row for somebody who left.
         var subscriptionsRemoved = await providers.UpdateManyAsync(
-            new BsonDocument("subscribed_customer_collection", email),
-            new BsonDocument("$pull", new BsonDocument("subscribed_customer_collection", email)));
+            new BsonDocument("subscribed_customer_collection", Emails.AnyCase(email)),
+            new BsonDocument("$pull", new BsonDocument("subscribed_customer_collection", Emails.AnyCase(email))));
 
         // The customer's own side of the showcase: who they looked at, whom they hid and what they reported.
         var showcaseRowsDeleted =
-            await showcaseVisits.DeleteManyAsync(new BsonDocument("customer_email", email))
-            + await showcaseBlocks.DeleteManyAsync(new BsonDocument("customer_email", email))
-            + await showcaseReports.DeleteManyAsync(new BsonDocument("reporter_email", email));
+            await showcaseVisits.DeleteManyAsync(new BsonDocument("customer_email", Emails.AnyCase(email)))
+            + await showcaseBlocks.DeleteManyAsync(new BsonDocument("customer_email", Emails.AnyCase(email)))
+            + await showcaseReports.DeleteManyAsync(new BsonDocument("reporter_email", Emails.AnyCase(email)));
 
-        var profile = await customers.FindOneAndDeleteAsync(SupportTools<CustomerEntity>.FilterByEmail(email));
+        // DeleteMany, not FindOneAndDelete: rows written before addresses were normalised can hold the same
+        // person under several casings, and every one of them is this account.
+        var profilesDeleted = await customers.DeleteManyAsync(new BsonDocument("email", Emails.AnyCase(email)));
 
         return new AccountErasureSummary(
-            ProfileFound: profile is not null,
+            ProfileFound: profilesDeleted > 0,
             Tombstone: tombstone,
             AppointmentsAnonymised: appointmentsAnonymised,
             EmbeddedAppointmentsAnonymised: embeddedAnonymised,
@@ -118,38 +125,38 @@ public class AccountErasureService(
         var calendarFeedsDeleted = await RevokeCalendarFeedAsync(email);
 
         var notificationsDeleted = await notifications.DeleteManyAsync(
-            new BsonDocument("recipient_email", email));
+            new BsonDocument("recipient_email", Emails.AnyCase(email)));
 
         var deviceTokensDeleted = await deviceTokens.DeleteManyAsync(
-            new BsonDocument("user_email", email));
+            new BsonDocument("user_email", Emails.AnyCase(email)));
 
         // A provider's session notes are private to them and are about their clients, so they are deleted
         // outright. Anonymising the provider's address on a note would leave the client's medical- or
         // coaching-grade free text standing with no owner and no route to erase it.
-        var notesDeleted = await notes.DeleteManyAsync(new BsonDocument("provider_email", email));
+        var notesDeleted = await notes.DeleteManyAsync(new BsonDocument("provider_email", Emails.AnyCase(email)));
 
         var appointmentsAnonymised = await appointments.UpdateManyAsync(
-            SupportTools<AppointmentEntity>.FilterByEmailProvider(email),
+            new BsonDocument("email_provider", Emails.AnyCase(email)),
             new BsonDocument("$set", new BsonDocument("email_provider", tombstone)));
 
         var messagesAnonymised = await AnonymiseMessagesAsync(email, tombstone);
 
         var paymentsAnonymised = await payments.UpdateManyAsync(
-            new BsonDocument("provider_email", email),
+            new BsonDocument("provider_email", Emails.AnyCase(email)),
             new BsonDocument("$set", new BsonDocument("provider_email", tombstone)));
 
         var subscriptionsRemoved = await customers.UpdateManyAsync(
-            new BsonDocument("subscribed_provider_collection", email),
-            new BsonDocument("$pull", new BsonDocument("subscribed_provider_collection", email)));
+            new BsonDocument("subscribed_provider_collection", Emails.AnyCase(email)),
+            new BsonDocument("$pull", new BsonDocument("subscribed_provider_collection", Emails.AnyCase(email))));
 
         var showcaseRowsDeleted = await EraseProviderShowcaseAsync(email);
 
         // Last, and it takes the services and the embedded appointment list with it — both are fields of this
         // document, so there is no separate collection to scrub.
-        var profile = await providers.FindOneAndDeleteAsync(SupportTools<ProviderEntity>.FilterByEmail(email));
+        var profilesDeleted = await providers.DeleteManyAsync(new BsonDocument("email", Emails.AnyCase(email)));
 
         return new AccountErasureSummary(
-            ProfileFound: profile is not null,
+            ProfileFound: profilesDeleted > 0,
             Tombstone: tombstone,
             AppointmentsAnonymised: appointmentsAnonymised,
             EmbeddedAppointmentsAnonymised: 0,
@@ -168,7 +175,7 @@ public class AccountErasureService(
     /// outside: every subscribed calendar keeps polling it until it answers 404.
     /// </summary>
     private Task<long> RevokeCalendarFeedAsync(string email) =>
-        calendarFeeds.DeleteManyAsync(new BsonDocument("owner_email", email));
+        calendarFeeds.DeleteManyAsync(new BsonDocument("owner_email", Emails.AnyCase(email)));
 
     /// <summary>
     /// Deletes everything the showcase holds about this provider, then their stored images.
@@ -181,26 +188,36 @@ public class AccountErasureService(
     /// </remarks>
     private async Task<long> EraseProviderShowcaseAsync(string email)
     {
-        var provider = await providers.FindOneAsync(SupportTools<ProviderEntity>.FilterByEmail(email));
-        var showcase = await showcases.FindOneAsync(new BsonDocument("provider_email", email));
-        var providerId = provider?.Id ?? showcase?.ProviderId;
-        if (providerId is not { } id)
+        var anyCase = Emails.AnyCase(email);
+        var providerIds = (await providers.FindAllAsync(new BsonDocument("email", anyCase)))
+            .Select(provider => provider.Id)
+            .Concat((await showcases.FindAllAsync(new BsonDocument("provider_email", anyCase)))
+                .Select(showcase => showcase.ProviderId))
+            .Where(id => id != ObjectId.Empty)
+            .Distinct()
+            .ToList();
+        if (providerIds.Count == 0)
             return 0;
 
-        var byProvider = new BsonDocument("provider_id", id);
-        var deleted =
-            await showcases.DeleteManyAsync(byProvider)
-            + await mediaRefs.DeleteManyAsync(byProvider)
-            + await showcaseVisits.DeleteManyAsync(byProvider)
-            + await goCounters.DeleteManyAsync(byProvider)
-            + await showcaseReports.DeleteManyAsync(byProvider)
-            + await showcaseBlocks.DeleteManyAsync(byProvider)
-            + await showcaseVisits.DeleteManyAsync(new BsonDocument("customer_email", email))
-            + await showcaseBlocks.DeleteManyAsync(new BsonDocument("customer_email", email))
-            + await showcaseReports.DeleteManyAsync(new BsonDocument("reporter_email", email));
+        long deleted =
+            await showcaseVisits.DeleteManyAsync(new BsonDocument("customer_email", anyCase))
+            + await showcaseBlocks.DeleteManyAsync(new BsonDocument("customer_email", anyCase))
+            + await showcaseReports.DeleteManyAsync(new BsonDocument("reporter_email", anyCase));
 
-        if (blobStore is not null)
+        foreach (var id in providerIds)
         {
+            var byProvider = new BsonDocument("provider_id", id);
+            deleted +=
+                await showcases.DeleteManyAsync(byProvider)
+                + await mediaRefs.DeleteManyAsync(byProvider)
+                + await showcaseVisits.DeleteManyAsync(byProvider)
+                + await goCounters.DeleteManyAsync(byProvider)
+                + await showcaseReports.DeleteManyAsync(byProvider)
+                + await showcaseBlocks.DeleteManyAsync(byProvider);
+
+            if (blobStore is null)
+                continue;
+
             try
             {
                 await blobStore.DeletePrefixAsync(MediaKeys.Prefix(id));
@@ -263,11 +280,11 @@ public class AccountErasureService(
     private async Task<long> AnonymiseMessagesAsync(string email, string tombstone)
     {
         var sent = await messages.UpdateManyAsync(
-            new BsonDocument("sender_email", email),
+            new BsonDocument("sender_email", Emails.AnyCase(email)),
             new BsonDocument("$set", new BsonDocument("sender_email", tombstone)));
 
         var received = await messages.UpdateManyAsync(
-            new BsonDocument("recipient_email", email),
+            new BsonDocument("recipient_email", Emails.AnyCase(email)),
             new BsonDocument("$set", new BsonDocument("recipient_email", tombstone)));
 
         return sent + received;

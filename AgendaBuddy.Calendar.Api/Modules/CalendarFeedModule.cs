@@ -1,3 +1,4 @@
+using AgendaBuddy.ServiceDefaults;
 using AgendaBuddy.Library.Calendar;
 using AgendaBuddy.Library.Tools;
 
@@ -36,20 +37,32 @@ public class CalendarFeedModule : ICarterModule
 
         // POST both enables and resets: every call issues a new token and revokes the previous URL.
         feed.MapPost("",
-                async Task<Ok<DataResponse<CalendarFeedLinkResponse>>> (
+                async Task<Results<Ok<DataResponse<CalendarFeedLinkResponse>>, ProblemHttpResult>> (
                     IMediator mediator,
                     IConfiguration configuration,
+                    IHostEnvironment environment,
                     HttpContext http,
                     ClaimsPrincipal user,
                     CalendarFeedRequest? request,
                     CancellationToken cancellationToken) =>
                 {
+                    // Resolved before the token is issued: issuing revokes the previous URL, so failing afterwards
+                    // would leave the caller with neither link.
+                    var baseUrl = FeedBaseUrl(configuration, environment, http.Request);
+                    if (baseUrl is null)
+                    {
+                        return TypedResults.Problem(
+                            title: "Calendar sync is not available",
+                            detail: "Calendar sync is not configured on this server.",
+                            statusCode: StatusCodes.Status503ServiceUnavailable);
+                    }
+
                     var result = await mediator.Send(
                         new EnableCalendarFeedCommand { OwnerEmail = CallerEmail(user), Language = request?.Language },
                         cancellationToken);
 
                     http.Response.Headers.CacheControl = "no-store";
-                    var url = FeedUrl(configuration, http, result.Value.Token);
+                    var url = baseUrl + FeedPath(result.Value.Token);
                     return TypedResults.Ok(DataResponse<CalendarFeedLinkResponse>.Ok(
                         new CalendarFeedLinkResponse(url, result.Value.CreatedAt)));
                 })
@@ -96,15 +109,18 @@ public class CalendarFeedModule : ICarterModule
 
     public static string FeedPath(string token) => $"/api/v1/calendar/feed/{token}.ics";
 
-    private static string FeedUrl(IConfiguration configuration, HttpContext http, string token)
-    {
-        // The configured base is the Gateway — the address a calendar app outside the cluster can reach. Without it
-        // the request's own origin is the best available answer.
-        var baseUrl = configuration[BaseUrlKey];
-        if (string.IsNullOrWhiteSpace(baseUrl))
-            baseUrl = $"{http.Request.Scheme}://{http.Request.Host}";
-        return baseUrl.TrimEnd('/') + FeedPath(token);
-    }
+    /// <summary>
+    /// The origin a feed URL is built on, without a trailing slash, or <c>null</c> when none can be trusted.
+    /// </summary>
+    /// <remarks>
+    /// The configured base is the Gateway — the address a calendar app outside the cluster can reach. The request's
+    /// own origin is used only on a local run: its host comes from a header the caller writes, so a forged
+    /// <c>Host</c> would make the one-time link point at somebody else's server and hand them the credential. For
+    /// the same reason a deployed base must be <c>https</c> — the URL is a bearer credential and is fetched by
+    /// servers that will follow it over plain HTTP.
+    /// </remarks>
+    public static string? FeedBaseUrl(IConfiguration configuration, IHostEnvironment environment, HttpRequest request) =>
+        PublicBaseUrl.Resolve(configuration, environment, request, BaseUrlKey);
 
     private static string CallerEmail(ClaimsPrincipal user) =>
         OwnershipGuard.ResolveCallerEmail(user) ?? throw new ForbiddenException();

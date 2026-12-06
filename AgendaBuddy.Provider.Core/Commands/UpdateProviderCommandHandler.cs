@@ -28,8 +28,16 @@ public class UpdateProviderCommandHandler(
             return Result.Fail<ProviderEntity>($"No provider found with email {request.Email}");
         }
 
-        request.ProviderEntity.Id = record.Id;
-        var updateResult = await providerService.UpdateProviderAsync(record.Id.ToString(), request.ProviderEntity);
+        // Only the profile fields are taken from the body; everything else is the stored record's. The email is
+        // the identity every route authorises against, and payment readiness, appointments, subscribers,
+        // services, professions, avatar, consent, working hours and is_active each have their own write path.
+        // The time zone stays here because the client records the device's zone through this route.
+        record.FirstName = request.ProviderEntity.FirstName;
+        record.LastName = request.ProviderEntity.LastName;
+        record.PhoneNumber = request.ProviderEntity.PhoneNumber;
+        record.TimeZoneId = request.ProviderEntity.TimeZoneId;
+
+        var updateResult = await providerService.UpdateProviderAsync(record.Id.ToString(), record);
         if (!updateResult)
         {
             // Pre-existing gap, preserved: the original returned string.Empty here (mapped to 404 by
@@ -44,8 +52,8 @@ public class UpdateProviderCommandHandler(
             TimeStamp = DateTime.UtcNow,
             Status = "Success",
             Type = nameof(UpdateProviderCommand),
-            Data = JsonSerializer.Serialize(request.ProviderEntity)
+            Data = JsonSerializer.Serialize(record)
         });
-        return Result.Ok(request.ProviderEntity);
+        return Result.Ok(record);
     }
 }

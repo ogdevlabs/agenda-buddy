@@ -9,7 +9,7 @@ public static class SupportTools<TEntity> where TEntity : class
 
     public static BsonDocument FilterByEmail(string email)
     {
-        return new BsonDocument("email", email);
+        return new BsonDocument("email", Emails.Normalize(email));
     }
 
     public static BsonDocument FilterByName(string name)
@@ -19,7 +19,7 @@ public static class SupportTools<TEntity> where TEntity : class
 
     public static BsonDocument FilterByEmailProvider(string email)
     {
-        return new BsonDocument("email_provider", email);
+        return new BsonDocument("email_provider", Emails.Normalize(email));
     }
 
     public static List<ServiceEntity> GenerateIdForRecord(List<ServiceEntity> dataCollection)

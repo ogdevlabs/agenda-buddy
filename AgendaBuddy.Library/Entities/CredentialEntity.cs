@@ -90,6 +90,19 @@ public class RefreshTokenDocument
     /// <summary>UTC expiry timestamp. TTL index on this field in MongoDB.</summary>
     [BsonElement("expiry")]
     public DateTime Expiry { get; set; }
+
+    /// <summary>
+    /// Hash of the token this one replaced. A rotated-out token presented again means two parties hold the
+    /// session, so its reappearance ends the session instead of only being refused.
+    /// </summary>
+    [BsonElement("previous_hash")]
+    [BsonIgnoreIfNull]
+    public string? PreviousHash { get; set; }
+
+    /// <summary>When <see cref="PreviousHash"/> was rotated out; bounds the benign concurrent-retry window.</summary>
+    [BsonElement("rotated_at")]
+    [BsonIgnoreIfNull]
+    public DateTime? RotatedAt { get; set; }
 }
 
 /// <summary>Embedded sub-document storing the SHA-256 hash of an opaque password-reset token.</summary>
@@ -120,6 +133,13 @@ public class EmailVerificationTokenDocument
     /// <summary>UTC expiry for the low-entropy code; deliberately shorter than the app-link token.</summary>
     [BsonElement("code_expiry")]
     public DateTime CodeExpiry { get; set; }
+
+    /// <summary>
+    /// Wrong codes presented against this token. Once it reaches the cap the code stops working and only the
+    /// 256-bit link can confirm, so the six-digit space cannot be walked. A missing field reads as zero.
+    /// </summary>
+    [BsonElement("code_attempts")]
+    public int CodeAttempts { get; set; }
 
     /// <summary>UTC expiry timestamp — 24 hours, longer-lived than a password-reset token since
     /// confirming ownership is not as time-sensitive as a credential change.</summary>

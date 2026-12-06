@@ -25,7 +25,7 @@ public class BookingAppointmentCommandHandler(
     {
         GuardClause.ArgumentIsNotNull(request, nameof(request));
 
-        var appointmentEntity = request.AppointmentEntity;
+        var appointmentEntity = ServerAuthoritative(request.AppointmentEntity);
 
         if (appointmentEntity.Start <= dateTimeProvider.UtcNow)
             return Result.Fail<AppointmentEntity>("Appointments must be booked for a future time.");
@@ -139,6 +139,35 @@ public class BookingAppointmentCommandHandler(
         };
         await eventStore.SaveAsync(failEvent);
         return Result.Fail<AppointmentEntity>($"No provider found for {appointmentEntity.EmailProvider}");
+    }
+
+    /// <summary>
+    /// The appointment as the server will store it. Only who, when and which service come from the caller.
+    /// </summary>
+    /// <remarks>
+    /// The request body binds a whole <see cref="AppointmentEntity"/>, so everything else on it is caller-asserted
+    /// and is discarded here: a status other than <c>Requested</c> would skip the provider's acceptance and the
+    /// payment hold, <c>dayOff</c> would block the provider's whole date, a chosen identifier or id could collide
+    /// with an existing appointment, a proposal or previous start would forge reschedule state, and the price
+    /// fields would let a caller name their own price. The price is only ever taken from the provider's service.
+    /// </remarks>
+    public static AppointmentEntity ServerAuthoritative(AppointmentEntity requested)
+    {
+        ArgumentNullException.ThrowIfNull(requested);
+
+        return new AppointmentEntity
+        {
+            Id = ObjectId.GenerateNewId(),
+            Identifier = Guid.NewGuid().ToString(),
+            EmailProvider = requested.EmailProvider,
+            EmailCustomer = requested.EmailCustomer,
+            Start = requested.Start,
+            End = requested.End,
+            ServiceName = string.IsNullOrWhiteSpace(requested.ServiceName) ? null : requested.ServiceName,
+            AppointmentStatus = AppointmentStatus.Requested,
+            AppointmentDescription = EnumHelper<AppointmentStatus>.GetEnumDescription(AppointmentStatus.Requested),
+            DayOff = false
+        };
     }
 
     /// <summary>

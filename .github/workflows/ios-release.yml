@@ -54,6 +54,13 @@ jobs:
         with:
           dotnet-version: "10.0.401"
 
+      # setup-dotnet installs 10.0.401 but does not select it: the repo's global.json rolls forward to the
+      # latest major, and the runner image also ships a .NET 11 SDK, whose workload manifests conflict with
+      # 10.0.401's ("Workload pack ... conflicts with manifest"). Pinning here keeps the workload install and the
+      # build on the SDK the workload set was chosen for, without changing global.json for everyone else.
+      - name: Select the pinned SDK
+        run: dotnet new globaljson --sdk-version 10.0.401 --roll-forward latestPatch --force
+
       # Pinned SDK and workload set: an unpinned install takes the newest iOS SDK pack, which can
       # require an Xcode the runner image does not ship yet. Workload set 10.0.401.1 moved to the
       # iOS 27.0 pack, and every archive then failed MT4162 under the image's Xcode 26.6. Move both
@@ -169,6 +176,8 @@ jobs:
         env:
           ISSUER: ${{ secrets.APPSTORE_ISSUER_ID }}
           KEY_ID: ${{ secrets.APPSTORE_KEY_ID }}
+          # Free text: passed as data, never substituted into the script.
+          NOTE: ${{ inputs.submit_note }}
         run: |
           set -euo pipefail
           xcrun altool --upload-app -f "$IPA" -t ios \
@@ -178,7 +187,7 @@ jobs:
             echo
             echo "- build number: \`${{ github.run_number }}\`"
             echo "- commit: \`${{ github.sha }}\`"
-            [ -n "${{ inputs.submit_note }}" ] && echo "- note: ${{ inputs.submit_note }}"
+            if [ -n "$NOTE" ]; then printf -- '- note: %s\n' "$NOTE"; fi
             echo
             echo "Apple processes the build before it appears in TestFlight, usually 5-15 minutes."
             echo "This workflow does NOT submit for review."

@@ -18,5 +18,6 @@ body:json {
   ]
 }
 docs {
-  `PATCH`, not `PUT` — `PUT` is "add" (request 2) and `PATCH` is "update". Both ownership-guarded.
+  `PATCH`, not `PUT` — `PUT` is "add" (request 2) and `PATCH` is "update". Both ownership-guarded,
+  Provider-role only, and capped at 50 services per request (`400` above that).
 }

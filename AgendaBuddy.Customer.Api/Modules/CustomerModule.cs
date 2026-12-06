@@ -12,20 +12,28 @@ public class CustomerModule : ICarterModule
             .AddEndpointFilter<ProblemDetailsServiceEndpointFilter>();
 
         // Create a Customer, verifying for duplicate record.
-        customers.MapPost("/", async Task<Results<ValidationProblem, Created<DataResponse<CustomerEntity>>>> (
+        customers.MapPost("/", async Task<Results<ValidationProblem, ForbidHttpResult, Created<DataResponse<CustomerEntity>>>> (
             IMediator mediator,
+            ClaimsPrincipal user,
             CustomerEntity customerEntity,
             CancellationToken cancellationToken) =>
         {
             if (!MiniValidator.TryValidate(customerEntity, out var errors))
                 return TypedResults.ValidationProblem(errors);
 
+            // Both arms, as on Provider's POST. Without the ownership check any signed-in caller could create the
+            // profile under somebody else's address before they did, and learn from the duplicate refusal whether
+            // an address already had one. Without the role check a provider could hold a customer profile too.
+            // AgendaBuddyExceptionHandler maps ForbiddenException to 403 centrally.
+            OwnershipGuard.AssertRole(user, "Customer");
+            OwnershipGuard.AssertOwner(user, customerEntity.Email);
+
             // The duplicate-email check lives in AddCustomerCommandHandler, so
             // this route is endpoint/DI wiring only.
             var result = await mediator.Send(new AddCustomerCommand { CustomerEntity = customerEntity }, cancellationToken);
 
             if (result.IsSuccess)
-                return TypedResults.Created($"/api/v1/customers/{customerEntity.Id}", DataResponse<CustomerEntity>.Ok(result.Value));
+                return TypedResults.Created($"/api/v1/customers/{result.Value.Id}", DataResponse<CustomerEntity>.Ok(result.Value));
 
             return TypedResults.ValidationProblem(GenerateErrorMessage(
                 "Customer Registration Error", result.Errors.Select(e => e.Message).ToArray()));
@@ -58,7 +66,7 @@ public class CustomerModule : ICarterModule
                 {
                     // agenda-buddy-xrw: same gap as Provider's PUT -- the 5-minute cache-aside TTL on
                     // GET /{email} was never invalidated on write.
-                    await cache.RemoveAsync($"customers-{email}", cancellationToken);
+                    await cache.RemoveAsync($"customers-{Emails.Normalize(email)}", cancellationToken);
                     return TypedResults.Accepted("api/v1/customers", DataResponse<CustomerEntity>.Ok(result.Value));
                 }
 
@@ -68,51 +76,46 @@ public class CustomerModule : ICarterModule
             .RequireAuthorization();
 
         customers.MapGet("",
-            async Task<Ok<DataResponse<PagedResponse<CustomerEntity>>>> (
+            async Task<Ok<DataResponse<PagedResponse<CustomerContact>>>> (
                 IMediator mediator,
                 ClaimsPrincipal user,
-                IDistributedCache cache,
                 CancellationToken cancellationToken,
                 int? page = null, int? pageSize = null) =>
             {
-                // ADR-026: the Provider role, not merely a token. Authenticating this route alone was nearly
-                // worthless -- POST /api/v1/auth/register is anonymous, unverified and unrate-limited, so an
-                // attacker self-registers as a Customer and pages the whole customer table exactly as before.
-                // Pagination bounds the response, not the extraction.
+                // ADR-026: the Provider role, not merely a token. The role alone is not the boundary -- it is
+                // self-assignable at registration -- so the handler also scopes the page to the caller's own
+                // subscribers and appointment counterparties and projects each to CustomerContact.
                 //
                 // No local try/catch: AgendaBuddyExceptionHandler maps ForbiddenException to 403 centrally.
-                // Guard runs BEFORE the cache read, so a refused caller never reaches cached data.
                 OwnershipGuard.AssertRole(user, "Provider");
+                var providerEmail = OwnershipGuard.ResolveCallerEmail(user) ?? throw new ForbiddenException();
 
                 // ADR-023. See Provider/Program.cs for why clamping rather than rejecting.
                 var pageRequest = PageRequest.Clamp(page, pageSize);
 
-                // ⚠️ The cache key carries the page, or page 2 would serve page 1's entry. Cheap to get wrong and
-                // invisible in a single-page test.
-                var key = $"customers-p{pageRequest.Page}-s{pageRequest.PageSize}";
-                var customerCollection = await cache.GetOrCreateAsync(key, async token =>
-                {
-                    var result = await mediator.Send(new GetCustomersQuery { Page = pageRequest }, token);
-                    return result.IsSuccess ? result.Value : null!;
-                }, cancellationToken: cancellationToken);
+                // Not cached: the page is per-provider and changes the moment a customer subscribes, and a shared
+                // key is exactly how one caller's view gets served to another.
+                var result = await mediator.Send(
+                    new GetCustomersQuery { Page = pageRequest, ProviderEmail = providerEmail }, cancellationToken);
 
-                // 204 is RETIRED (ADR-023): a client always gets a parseable body. CacheAside returns default! on a
-                // 500 ms lock timeout, so this branch is a cache miss rather than an empty collection.
-                return customerCollection is not null
-                    ? TypedResults.Ok(DataResponse<PagedResponse<CustomerEntity>>.Ok(customerCollection))
-                    : TypedResults.Ok(DataResponse<PagedResponse<CustomerEntity>>.Ok(PagedResponse<CustomerEntity>.From([], 0, pageRequest)));
+                // 204 is RETIRED (ADR-023): a client always gets a parseable body.
+                return TypedResults.Ok(DataResponse<PagedResponse<CustomerContact>>.Ok(result.IsSuccess
+                    ? result.Value
+                    : PagedResponse<CustomerContact>.From([], 0, pageRequest)));
             })
-            // PII-bearing read, so no longer anonymous. Breaking change with zero reachable consumers.
             .WithName("GetAllCustomers")
             .RequireAuthorization();
 
-        customers.MapGet("/{email}", async Task<Results<Ok<DataResponse<CustomerEntity>>, NotFound>> (
+        customers.MapGet("/{email}", async Task<Results<Ok<DataResponse<CustomerEntity>>, Ok<DataResponse<CustomerContact>>, NotFound>> (
             IMediator mediator,
+            ClaimsPrincipal user,
             string email,
             IDistributedCache cache,
             CancellationToken cancellationToken) =>
         {
-            var key = $"customers-{email}";
+            // The cache holds the stored entity, never a response shape: which shape a caller gets is decided
+            // below, per request, so one principal's view cannot be served to another from the cache.
+            var key = $"customers-{Emails.Normalize(email)}";
 
             var customer = await cache.GetOrCreateAsync(key, async token =>
             {
@@ -120,12 +123,25 @@ public class CustomerModule : ICarterModule
                 return result.IsSuccess ? result.Value : null!;
             }, cancellationToken: cancellationToken);
 
-            if (customer is not null)
+            if (customer is null)
+                return TypedResults.NotFound();
+
+            if (OwnershipGuard.IsOwner(user, customer.Email))
                 return TypedResults.Ok(DataResponse<CustomerEntity>.Ok(customer));
 
-            return TypedResults.NotFound();
+            // Anyone else gets a contact projection if they are a provider this customer is related to, and
+            // otherwise the same 404 as a missing customer -- a 403 would confirm the address has a profile.
+            var callerEmail = OwnershipGuard.ResolveCallerEmail(user);
+            if (callerEmail is null || !user.IsInRole("Provider"))
+                return TypedResults.NotFound();
+
+            var contact = await mediator.Send(
+                new GetCustomerContactQuery { Customer = customer, ProviderEmail = callerEmail }, cancellationToken);
+
+            return contact.IsSuccess
+                ? TypedResults.Ok(DataResponse<CustomerContact>.Ok(contact.Value))
+                : TypedResults.NotFound();
         })
-            // PII-bearing read, so no longer anonymous. Breaking change with zero reachable consumers.
             .WithName("GetCustomerByEmail")
             .RequireAuthorization();
 
@@ -220,7 +236,7 @@ public class CustomerModule : ICarterModule
 
                 if (result.IsSuccess)
                 {
-                    await cache.RemoveAsync($"customers-{email}", cancellationToken);
+                    await cache.RemoveAsync($"customers-{Emails.Normalize(email)}", cancellationToken);
                     return TypedResults.Ok(DataResponse<CustomerEntity>.Ok(result.Value));
                 }
 
@@ -257,7 +273,7 @@ public class CustomerModule : ICarterModule
                 if (!result.IsSuccess)
                     return TypedResults.NotFound();
 
-                await cache.RemoveAsync($"customers-{email}", cancellationToken);
+                await cache.RemoveAsync($"customers-{Emails.Normalize(email)}", cancellationToken);
                 return TypedResults.Ok(DataResponse<CustomerEntity>.Ok(result.Value));
             })
             .WithName("SetCustomerConsent")
@@ -290,7 +306,7 @@ public class CustomerModule : ICarterModule
 
                 // The cached read outlives the document by up to five minutes otherwise, so a client that
                 // re-read its own profile straight after deleting it would be served the deleted copy.
-                await cache.RemoveAsync($"customers-{email}", cancellationToken);
+                await cache.RemoveAsync($"customers-{Emails.Normalize(email)}", cancellationToken);
                 return TypedResults.NoContent();
             })
             .WithName("DeleteCustomerAccount")

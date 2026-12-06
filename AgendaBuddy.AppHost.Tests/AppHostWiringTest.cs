@@ -387,6 +387,34 @@ public class AppHostWiringTest
         Assert.Contains("CalendarFeed__BaseUrl", variables.Keys);
     }
 
+    // The feed URL is a bearer credential; Calendar refuses to issue one on a non-https base outside a local run.
+    [Fact]
+    public async Task ACloudCalendarFeedBaseIsHttps()
+    {
+        var variables = await PublishEnvironmentOf(BuildModel(DeploymentTarget.Cloud), "calendar");
+
+        var expression = Assert.IsType<ReferenceExpression>(variables["CalendarFeed__BaseUrl"]);
+        Assert.StartsWith("https://", expression.Format, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ACloudStripeReturnBaseIsHttps()
+    {
+        var variables = await PublishEnvironmentOf(BuildModel(DeploymentTarget.Cloud), "booking");
+
+        var expression = Assert.IsType<ReferenceExpression>(variables["Payments__PublicBaseUrl"]);
+        Assert.StartsWith("https://", expression.Format, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ACloudShowcaseQrBaseIsHttps()
+    {
+        var variables = await PublishEnvironmentOf(BuildModel(DeploymentTarget.Cloud), "provider");
+
+        var expression = Assert.IsType<ReferenceExpression>(variables["Showcase__Go__BaseUrl"]);
+        Assert.StartsWith("https://", expression.Format, StringComparison.Ordinal);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -512,10 +540,12 @@ public class AppHostWiringTest
     private static async Task<Dictionary<string, object>> EnvironmentOf(
         IDistributedApplicationBuilder builder, string name)
     {
+        // The resource is supplied because a WithReference endpoint callback (the Gateway's) reads it.
+        var resource = Resource(builder, name);
         var context = new EnvironmentCallbackContext(
-            new DistributedApplicationExecutionContext(DistributedApplicationOperation.Run));
+            new DistributedApplicationExecutionContext(DistributedApplicationOperation.Run), resource);
 
-        foreach (var annotation in Resource(builder, name).Annotations
+        foreach (var annotation in resource.Annotations
                      .OfType<EnvironmentCallbackAnnotation>())
         {
             await annotation.Callback(context);
@@ -534,12 +564,14 @@ public class AppHostWiringTest
     [InlineData("profession")]
     [InlineData("provider")]
     [InlineData("services")]
+    [InlineData("gateway")]
     public async Task ALocalRunMarksItselfLocal_AndEnablesNeitherControl(string serviceName)
     {
         var environment = await EnvironmentOf(BuildModel(), serviceName);
 
         Assert.Equal("true", Assert.Contains("Security__Local", environment));
         Assert.DoesNotContain("Security__Hsts__Enabled", environment.Keys);
+        Assert.DoesNotContain("Security__ForwardedHeaders__Enabled", environment.Keys);
         Assert.DoesNotContain("Security__RateLimiting__Enabled", environment.Keys);
     }
 
@@ -554,11 +586,13 @@ public class AppHostWiringTest
     [InlineData("profession")]
     [InlineData("provider")]
     [InlineData("services")]
-    public async Task ACloudDeploymentEnablesHstsEverywhere(string serviceName)
+    [InlineData("gateway")]
+    public async Task ACloudDeploymentEnablesHstsAndForwardedHeadersEverywhere(string serviceName)
     {
         var environment = await EnvironmentOf(BuildModel(DeploymentTarget.Cloud), serviceName);
 
         Assert.Equal("true", Assert.Contains("Security__Hsts__Enabled", environment));
+        Assert.Equal("true", Assert.Contains("Security__ForwardedHeaders__Enabled", environment));
         Assert.DoesNotContain("Security__Local", environment.Keys);
     }
 

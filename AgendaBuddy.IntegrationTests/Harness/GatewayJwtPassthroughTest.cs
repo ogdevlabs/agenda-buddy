@@ -132,10 +132,11 @@ public class GatewayJwtPassthroughTest(ServiceHostFixture<BookingAnchor> host, C
     }
 
     [Fact]
-    public async Task AC3_AValidJwtForAStranger_IsForbidden_ExactlyAsADirectCallWould()
+    public async Task AC3_AValidJwtForAStranger_IsRefused_ExactlyAsADirectCallWould()
     {
         // The token's SUBJECT reaching Booking unmodified: a correctly-signed token for someone who is
         // neither participant is still refused by ownership, not accepted because the signature checked out.
+        // Refused as 404, the same answer as an unknown identifier, so the route is no existence oracle.
         var (backend, gatewayFactory, gateway) = await StartAsync();
         using var _ = backend;
         using var __ = gatewayFactory;
@@ -144,7 +145,7 @@ public class GatewayJwtPassthroughTest(ServiceHostFixture<BookingAnchor> host, C
         var response = await gateway.SendAsync(StatusRequest(
             _tokens.CreateToken("stranger@example.com", TokenFactory.ProviderRole), new { status = "Booked" }));
 
-        Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
         Assert.Equal(AppointmentStatus.Requested, await StoredStatusAsync(backend));
     }
 
