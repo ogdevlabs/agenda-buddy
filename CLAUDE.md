@@ -263,6 +263,14 @@ so the environment name cannot distinguish a laptop from a deployment (ADR-033).
 naming the key, when a control is off outside a local run. Full surface in
 `docs/pdlc/context/06-configuration.md`.
 
+`Security:ForwardedHeaders:Enabled` is the third, same gating (`AgendaBuddy.ServiceDefaults/ForwardedHeaders.cs`,
+placed first in every pipeline by a startup filter). ⚠️ **Without it, every per-IP limiter is one global bucket in
+the cloud** — behind YARP and the ACA ingress every request's `RemoteIpAddress` is an internal hop, so one client
+could 429 every user's login. It trusts private-range hops only (`Security:KnownNetworks` overrides), and the
+Gateway **overwrites** client-supplied `X-Forwarded-*` rather than appending. The cloud graph enables it on all 7
+services and the Gateway. The full December 2026 review, and what it left open, is
+`docs/security/SECURITY-REVIEW-2026-12.md`.
+
 **CONSTITUTION §7's security scan (dependency audit + secret scan) is automated and always-on in CI**
 (`security-scan`, `if: always()`) — see the Key Files entries for `.github/workflows/dotnet.yml`,
 `.gitleaks.toml`, and `scripts/`.
