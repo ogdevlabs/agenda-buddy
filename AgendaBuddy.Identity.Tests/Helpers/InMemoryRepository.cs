@@ -297,6 +297,12 @@ public class InMemoryCredentialRepository : IRepository<CredentialEntity>
 
     private static void Increment(CredentialEntity entity, string field, int by)
     {
+        if (field == "email_verification_token.code_attempts" && entity.EmailVerificationToken is not null)
+        {
+            entity.EmailVerificationToken.CodeAttempts += by;
+            return;
+        }
+
         if (field != "failed_attempts")
             throw new NotSupportedException($"$inc on unmapped field '{field}'.");
 
@@ -340,6 +346,7 @@ public class InMemoryCredentialRepository : IRepository<CredentialEntity>
             "email_verification_token.code_hash" => Compare(e.EmailVerificationToken?.CodeHash, condition),
             "email_verification_token.code_expiry" => Compare(e.EmailVerificationToken?.CodeExpiry, condition),
             "email_verification_token.expiry" => Compare(e.EmailVerificationToken?.Expiry, condition),
+            "email_verification_token.code_attempts" => Compare(e.EmailVerificationToken?.CodeAttempts ?? 0, condition),
             "failed_attempts" => Compare(e.FailedAttempts, condition),
             "lock_until" => Compare(e.LockUntil, condition),
             _ => throw new NotSupportedException(
@@ -359,6 +366,12 @@ public class InMemoryCredentialRepository : IRepository<CredentialEntity>
 
         foreach (var op in condition.AsBsonDocument)
         {
+            if (op.Name == "$not")
+            {
+                if (Compare(actual, op.Value)) return false;
+                continue;
+            }
+
             var expected = op.Value.ToInt32();
             var satisfied = op.Name switch
             {

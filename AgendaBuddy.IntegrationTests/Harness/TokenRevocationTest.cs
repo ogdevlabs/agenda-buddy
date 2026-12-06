@@ -2,6 +2,7 @@ using System.IdentityModel.Tokens.Jwt;
 using System.Net;
 using System.Net.Http.Headers;
 using AgendaBuddy.Library.Entities;
+using AgendaBuddy.Library.Security;
 using MongoDB.Bson;
 using MongoDB.Driver;
 
@@ -127,5 +128,66 @@ public class TokenRevocationTest : IClassFixture<ServiceHostFixture<CalendarAnch
 
         var response = await service.Client.SendAsync(Read(accessToken));
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task ASubjectCutoffRejectsThatSubjectsEarlierToken()
+    {
+        using var service = await StartWithOwnerProviderAsync();
+        var accessToken = _tokens.CreateToken(Owner, TokenFactory.ProviderRole);
+        Assert.Equal(HttpStatusCode.OK, (await service.Client.SendAsync(Read(accessToken))).StatusCode);
+
+        await new MongoTokenRevocationStore(service.Database)
+            .RevokeAllForSubjectAsync(Owner.ToUpperInvariant(), DateTimeOffset.UtcNow.AddSeconds(1));
+
+        var after = await service.Client.SendAsync(Read(accessToken));
+        Assert.Equal(HttpStatusCode.Unauthorized, after.StatusCode);
+    }
+
+    [Fact]
+    public async Task ASubjectCutoffLeavesOtherSubjectsAlone()
+    {
+        using var service = await StartWithOwnerProviderAsync();
+        var bystander = _tokens.CreateToken("bystander@example.com", TokenFactory.CustomerRole);
+
+        await new MongoTokenRevocationStore(service.Database)
+            .RevokeAllForSubjectAsync(Owner, DateTimeOffset.UtcNow.AddSeconds(1));
+
+        var response = await service.Client.SendAsync(Read(bystander));
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task TheStoreRefusesAJtiThatWouldOverwriteTheGlobalCutoff()
+    {
+        using var service = await StartWithOwnerProviderAsync();
+        var store = new MongoTokenRevocationStore(service.Database);
+        var cutoffs = service.Database.GetCollection<BsonDocument>("revoked_tokens");
+        await cutoffs.InsertOneAsync(new BsonDocument
+        {
+            { "_id", MongoTokenRevocationStore.GlobalCutoffDocumentId },
+            { "revoked_before", DateTime.UtcNow },
+        });
+
+        await Assert.ThrowsAsync<ArgumentException>(() => store.RevokeAsync(
+            MongoTokenRevocationStore.GlobalCutoffDocumentId, DateTimeOffset.UtcNow.AddYears(100)));
+
+        var cutoff = await cutoffs.Find(Builders<BsonDocument>.Filter.Eq(
+            "_id", MongoTokenRevocationStore.GlobalCutoffDocumentId)).SingleAsync();
+        Assert.True(cutoff.Contains("revoked_before"));
+    }
+
+    [Fact]
+    public async Task TheStoreClampsARevocationsExpiryToTheLongestTokenLifetime()
+    {
+        using var service = await StartWithOwnerProviderAsync();
+        var jti = Guid.NewGuid().ToString();
+
+        await new MongoTokenRevocationStore(service.Database).RevokeAsync(jti, DateTimeOffset.UtcNow.AddYears(100));
+
+        var stored = await service.Database.GetCollection<BsonDocument>("revoked_tokens")
+            .Find(Builders<BsonDocument>.Filter.Eq("_id", jti)).SingleAsync();
+        Assert.True(stored["expires_at"].ToUniversalTime()
+                    <= DateTime.UtcNow + MongoTokenRevocationStore.MaxAccessTokenLifetime);
     }
 }

@@ -121,6 +121,13 @@ public class EmailVerificationTokenDocument
     [BsonElement("code_expiry")]
     public DateTime CodeExpiry { get; set; }
 
+    /// <summary>
+    /// Wrong codes presented against this token. Once it reaches the cap the code stops working and only the
+    /// 256-bit link can confirm, so the six-digit space cannot be walked. A missing field reads as zero.
+    /// </summary>
+    [BsonElement("code_attempts")]
+    public int CodeAttempts { get; set; }
+
     /// <summary>UTC expiry timestamp — 24 hours, longer-lived than a password-reset token since
     /// confirming ownership is not as time-sensitive as a credential change.</summary>
     [BsonElement("expiry")]
